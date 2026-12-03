@@ -30,6 +30,8 @@ async function stamp(t, source, name) {
 }
 
 async function setRuntime(app, runtime) {
+  // These migration cases simulate an app stamped before source descriptors.
+  await rm(join(app, "app-descriptor.json"), { force: true });
   const file = join(app, "package.json");
   const pkg = JSON.parse(await readFile(file, "utf8"));
   if (runtime === undefined) delete pkg.itonami.runtime;
@@ -51,17 +53,17 @@ test("a new app from init gets restricted-wasm-v1 and builds a sandboxed guest",
   assert.deepEqual(data.descriptor.operations, []);
   assert.deepEqual(clientRuntimeProblems(data.descriptor, [], "tauri://localhost"), []);
   assert.equal(release.profile, "restricted-wasm-v1");
-  assert.equal(release.runtimePins.revision, "715b8e5f5caadbc9aee9c04c1b2471006ffcf666");
-  assert.equal(release.runtimePins.files["restricted-wasm-v1/kotoba-client-runtime.js"], "3e2bc61e8ce544d4cc12fbf7f893be4f7f0367be00e2e3d4ebdee5c3bb410367");
+  assert.equal(release.runtimePins.revision, "42a3d723088152b075d580da710b6db6a05d4b0c");
+  assert.equal(release.runtimePins.files["restricted-wasm-v1/kotoba-client-runtime.js"], "76bc0d8358ebcc62c3bf530c5958e9b9040184dd3b9c358b5cf38a0f4b17182c");
   assert.ok(!("app.js" in release.files) && !("data.js" in release.files), "the trusted-page entry does not ship");
 
   // The host page: no inline script or style, and the exact policy.
   const index = await readFile(join(app, "dist/index.html"), "utf8");
-  assert.ok(index.includes(`content="${csp}"`));
+  assert.ok(index.includes(`content="${csp.replace(/connect-src [^;]+/, "connect-src 'none'")}"`));
   for (const tag of index.matchAll(/<script\b[^>]*>/gi)) assert.ok(/src=/.test(tag[0]), `no inline script in the host: ${tag[0]}`);
   assert.ok(!/<style[\s>]/i.test(index));
   const vendored = await readFile(join(app, "dist/vendor/kotoba-client-runtime.js"));
-  assert.equal(createHash("sha256").update(vendored).digest("hex"), "3e2bc61e8ce544d4cc12fbf7f893be4f7f0367be00e2e3d4ebdee5c3bb410367");
+  assert.equal(createHash("sha256").update(vendored).digest("hex"), "76bc0d8358ebcc62c3bf530c5958e9b9040184dd3b9c358b5cf38a0f4b17182c");
 
   // The guest: verified by the canonical runtime against the pinned digest and commit.
   const { default: host } = await import(join(app, "dist/host-data.js"));

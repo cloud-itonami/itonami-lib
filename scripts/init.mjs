@@ -12,7 +12,7 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, rmdir, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, join, relative, resolve } from "node:path";
-import { LIB, cspFor, isExisting, profileOf } from "./build.mjs";
+import { LIB, isExisting, profileOf, readRuntimeConfig, seriesDescriptor, tauriCspFor } from "./build.mjs";
 import { iconSvg } from "./icon.mjs";
 import { deriveIdentity, readBlueprint } from "./identity.mjs";
 import { checkLicense } from "./license.mjs";
@@ -159,6 +159,7 @@ export async function init(repoRoot, { icons = true, repo: repoName = null, libR
   if (libRev === null && libPath === null) libRev = pinnedRev(prev);
   if (libRev === null && libPath === null) throw new Error(`app/package.json pins no ${PACKAGE} commit: pass --lib-rev <40-hex commit>`);
   const lib = libSpec({ rev: libRev, path: libPath });
+  const { connect } = await readRuntimeConfig(app, identity, runtime, prev?.itonami ?? {});
 
   if (migrate) {
     for (const file of LEGACY_TEMPLATE_FILES) await rm(join(app, file), { force: true });
@@ -174,7 +175,11 @@ export async function init(repoRoot, { icons = true, repo: repoName = null, libR
     version,
     private: true,
     type: "module",
-    itonami: { id: identity.id, title: identity.title, source: identity.source, runtime },
+    itonami: {
+      id: identity.id, title: identity.title, source: identity.source, runtime,
+      ...(prev?.itonami?.requestedCapabilities === undefined ? {} : { requestedCapabilities: prev.itonami.requestedCapabilities }),
+      ...(prev?.itonami?.appOrigins === undefined ? {} : { appOrigins: prev.itonami.appOrigins }),
+    },
     scripts: {
       build: "itonami-app build",
       test: "itonami-app test",
@@ -187,6 +192,9 @@ export async function init(repoRoot, { icons = true, repo: repoName = null, libR
     devDependencies: { [PACKAGE]: npmDep, "@tauri-apps/cli": TAURI_CLI },
   };
   await writeFile(join(app, "package.json"), JSON.stringify(pkg, null, 2) + "\n");
+  if (prev === null && !existsSync(join(app, "app-descriptor.json"))) {
+    await writeFile(join(app, "app-descriptor.json"), JSON.stringify(seriesDescriptor(identity, runtime), null, 2) + "\n", { flag: "wx" });
+  }
 
   const conf = {
     $schema: "https://schema.tauri.app/config/3",
@@ -197,7 +205,7 @@ export async function init(repoRoot, { icons = true, repo: repoName = null, libR
     app: {
       withGlobalTauri: true,
       windows: [{ label: "main", title: identity.title, width: 1100, height: 780, minWidth: 360, minHeight: 480 }],
-      security: { csp: cspFor(runtime) },
+      security: { csp: tauriCspFor(runtime, LIB, connect) },
     },
     bundle: { active: false, icon: CONF_ICONS },
   };

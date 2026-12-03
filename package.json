@@ -44,7 +44,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test --test-concurrency=1 test/*.test.mjs && node scripts/check-public.mjs"
+    "test": "node --experimental-strip-types --test --test-concurrency=1 test/*.test.mjs test/*.test.mts && node scripts/check-public.mjs"
   },
   "dependencies": {
     "@tauri-apps/cli": "3.0.0-alpha.6"
