@@ -189,5 +189,5 @@ test("--migrate removes the copied template and keeps everything else", async (t
   assert.ok((await readFile(join(repo, ".github/workflows/app-host.yml"), "utf8")).includes(`app-host.yml@${REV}`), "the old host workflow becomes the lib caller");
   assert.equal(await readFile(join(repo, ".github/workflows/other.yml"), "utf8"), "mine\n");
   const top = readdirSync(join(repo, "app")).sort();
-  assert.deepEqual(top, [".gitignore", "README.md", "icon", "package.json", "src", "src-tauri"]);
+  assert.deepEqual(top, [".gitignore", "README.md", "app-descriptor.json", "icon", "package.json", "src", "src-tauri"]);
 });
