@@ -18,7 +18,7 @@
 // - bindForm returns a function that removes its listeners.
 //
 // This file has no import or export of its own besides the `export` keywords
-// build.mjs strips: it is inlined into the restricted guest script.
+// build.ts strips: it is inlined into the restricted guest script.
 
 const SINGLE_LINE = new Set(["text", "search", "email", "url", "tel", "password", "number", "date", "datetime-local", "month", "time", "week"]);
 const NOT_VALUES = new Set(["button", "submit", "reset", "image", "file"]);

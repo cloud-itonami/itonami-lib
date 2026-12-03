@@ -11,9 +11,9 @@ and guest, the Android steps and the checks) lives here, once.
 | `@itonami/series-app` (repository root) | JS package with the `itonami-app` CLI, `scripts/`, the view in `src/`, the canonical runtimes in `vendor/` (pinned in `vendor/PINS.json`), the Android `android/MainActivity.kt`, the shell templates in `templates/shell/`, the per-repository checks in `test/app/` |
 | `crates/itonami-series-host` | `run(ctx)` and the one read-only command `awai_host_info` |
 | `crates/itonami-series-build` | the whole `build.rs`: app id from `tauri.conf.json`, the 16 KB page link arg on Android, Tauri's build step |
-| `.github/workflows/app.yml` | reusable workflow (`npm ci && npm test` in `app/`) that series repositories call |
+| `.github/workflows/app.yml` | reusable workflow (`pnpm install --frozen-lockfile && pnpm test` in `app/`) that series repositories call |
 | `.github/workflows/app-host.yml` | reusable workflow: `cargo check --locked` of the Tauri host in `app/src-tauri` |
-| `scripts/bump-series.mjs` | opens one PR per series repository to move it to a new lib commit |
+| `scripts/bump-series.ts` | opens one PR per series repository to move it to a new lib commit |
 
 ## How a series repository uses it
 
@@ -29,7 +29,7 @@ What stays in the repository:
   this lib's workflows; `app-host.yml` runs on changes to `app/src-tauri/**`
   and the pins). Many series repositories have Actions disabled, so these do
   not run everywhere; that gap is covered by the Tatara move (Dev item 58);
-- the lock files `app/package-lock.json` and `app/src-tauri/Cargo.lock`,
+- the lock files `app/pnpm-lock.yaml` and `app/src-tauri/Cargo.lock`,
   committed.
 
 The pins, always a 40-hex commit (a tag can be moved, so it is only a name
@@ -50,14 +50,14 @@ jobs:
     uses: cloud-itonami/itonami-lib/.github/workflows/app.yml@<sha>
 ```
 
-No token is needed: the repository is public, and npm and cargo fetch it over
+No token is needed: the repository is public, and pnpm and cargo fetch it over
 https. `tauri` stays pinned in the shell's `Cargo.toml` as `=3.0.0-alpha.6`,
 the same as in `itonami-series-host`, because `generate_context!()` expands in
 the repository's own crate. A bump changes both at once.
 
 ## The CLI
 
-Run in the repository's `app/` directory (`npm run …` maps to these):
+Run in the repository's `app/` directory (`pnpm run …` maps to these):
 
 - `itonami-app init [repo-root] [--repo <name>] [--lib-rev <sha>] [--no-icons] [--migrate]`:
   write the identity files and the shell. The name comes from `--repo`, else
@@ -112,7 +112,7 @@ example `AGPL-3.0`; use `AGPL-3.0-only` or `AGPL-3.0-or-later`).
 
 ## Attribution
 
-`scripts/attribution.mjs` is the one place the source lines live, chosen by
+`scripts/attribution.ts` is the one place the source lines live, chosen by
 the classification key: ISCO-08 (Legal's final ILO wording) and UNSPSC (source
 and trademark). The app shows them in "この app について" with the repository's
 own code. No ILO logo, no UNDP emblem, and for UNSPSC one code and its name per
@@ -164,7 +164,7 @@ bindForm(form, onSubmit) // → unbind()
 
 The restricted build refuses a guest that relies on a submit event (a submit
 listener, `onsubmit=`, `requestSubmit()`, `form.submit()`, or a type=submit
-control). `test/form-browser.test.mjs` checks click, Enter, IME Enter and
+control). `test/form-browser.test.ts` checks click, Enter, IME Enter and
 validation in headless Chrome inside a `sandbox="allow-scripts"` iframe.
 
 ## release.json
@@ -186,27 +186,47 @@ parity table in its body (Decision, 2026-11-22): what the app could do before,
 and what it can do after. Fill it in from the code and a hands-on run of both
 builds, not from memory. If even one feature is lost or degraded, do not
 merge. Mark features that exist only on Android or only on the web. The
-template is `templates/parity-table.md`; `scripts/bump-series.mjs` puts it in
+template is `templates/parity-table.md`; `scripts/bump-series.ts` puts it in
 every PR it opens and opens the PR as a draft until the table is filled. A deliberate loss
 needs a documented exception line (what was reduced, why, who decided, the date)
 in the PR body and the app's README.
 
 ## Moving repositories to a new lib commit
 
-`scripts/bump-series.mjs --lib <sha> --repos <file> --results <tsv>` opens one
+`scripts/bump-series.ts --lib <sha> --repos <file> --results <tsv>` opens one
 PR per repository. It writes the new SHA into the three pins, regenerates both
 lock files, re-runs `itonami-app init`, refuses when `itonami.id` or the
-`tauri.conf.json` identifier changes, runs `npm ci && npm test`, and records
+`tauri.conf.json` identifier changes, runs `pnpm install --frozen-lockfile && pnpm test`, and records
 each result in the TSV. Only repositories whose tests pass get a PR, opened
 as a draft with the feature parity table to fill in. A
 repository left on an older commit keeps working: its own lock files fix it.
 
 ## Developing the lib
 
-`npm ci && npm test` runs the lib's tests, end-to-end checks on fixture apps
-made by `itonami-app init --lib-path`, and `scripts/check-public.mjs`, which
+`pnpm install --frozen-lockfile && pnpm test` runs the lib's tests, end-to-end checks on fixture apps
+made by `itonami-app init --lib-path`, and `scripts/check-public.ts`, which
 fails on any secret, internal host or machine path in a tracked file.
 `cargo test --workspace` tests the crates.
+
+### Series ontology and offline views
+
+`pnpm generate:sdk` compiles `ontology/series.ts` and generates the typed
+`SeriesAppRecord` and `SeriesConsoleView` SDK. `pnpm typecheck` checks the
+ontology, generator and client adapter. `pnpm build` emits the installable
+JavaScript CLI and SDK.
+
+`@itonami/series-app/view` exposes `seriesScreen`, `seriesPanelTree` and
+`executeSeriesOp` for the local Semantic UI. The three read-only operations
+select a view tab, read the descriptor and source metadata, or read the
+bundled operator-console sample. Requests include `actor.kind` and the
+target object API name. The screen reports its readiness in `screen/status`.
+The console records carry `dataMode: "sample"` for agent consumers and the
+panel identifies the source sample for people. The app descriptor keeps its
+external communication operations empty.
+
+`@itonami/series-app/osdk` exposes a read-only host adapter for an explicitly
+configured ontology and authentication provider. The browser viewer and
+restricted guest run entirely on bundled data.
 
 ## Licence
 

@@ -2,10 +2,10 @@
 // sandbox (iframe sandbox="allow-scripts", connect-src 'none'), so it can reach
 // nothing: no network, no parent DOM, and no localStorage. The selected tab
 // lives only in memory (descriptor local-state adapter "memory") and resets on
-// every launch. build.mjs inlines view.js and this file into one inline script
+// every launch. build.ts inlines view.js and this file into one inline script
 // (the import line below and view.js's `export` keywords are removed there);
 // the data arrives as a JSON block in the same document.
-import { nextTab, panelTree, tabsFor, toElement } from "./view.js";
+import { executeSeriesOp, nextTab, seriesPanelTree, tabsFor, toElement } from "./view.js";
 
 const data = JSON.parse(document.getElementById("data").textContent);
 const identity = data.identity;
@@ -19,6 +19,7 @@ let current = tabs[0].id;
 const buttons = new Map();
 for (const tab of tabs) {
   const button = document.createElement("button");
+  button.type = "button";
   button.setAttribute("role", "tab");
   button.id = `tab-${tab.id}`;
   button.textContent = tab.label;
@@ -36,6 +37,9 @@ for (const tab of tabs) {
 }
 
 function select(id) {
+  const { result: screen } = executeSeriesOp(data, current, {
+    op: "series.tab.select", params: { tab: id }, actor: { kind: "human" }, targetObjectApiName: "SeriesAppRecord",
+  });
   current = id;
   for (const tab of tabs) {
     const active = tab.id === id;
@@ -43,7 +47,7 @@ function select(id) {
     buttons.get(tab.id).tabIndex = active ? 0 : -1;
   }
   panel.setAttribute("aria-labelledby", `tab-${id}`);
-  panel.replaceChildren(toElement(document, panelTree(data, id)));
+  panel.replaceChildren(toElement(document, seriesPanelTree(data, screen)));
 }
 
 select(current);

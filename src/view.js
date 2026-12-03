@@ -28,6 +28,101 @@ export function panelTree(data, tabId) {
   return overviewTree(data);
 }
 
+const SERIES_TAB_SELECT = "series.tab.select";
+const SERIES_DESCRIPTOR_GET = "series.descriptor.get";
+const SERIES_SAMPLE_GET = "series.console.sample.get";
+const SERIES_SAMPLE_PATH = "docs/samples/operator-console.html";
+const SERIES_SAMPLE_NOTE = "この表示は docs/samples/operator-console.html の見本です。実データ（ライブ）ではありません。";
+const SERIES_OBJECTS = Object.freeze({
+  [SERIES_TAB_SELECT]: "SeriesAppRecord",
+  [SERIES_DESCRIPTOR_GET]: "SeriesAppRecord",
+  [SERIES_SAMPLE_GET]: "SeriesConsoleView",
+});
+
+/** Read-only Semantic UI state. The descriptor's external operations remain separate. */
+export function seriesScreen(data, tabId, problems = []) {
+  const consoleTab = tabId === TAB_CONSOLE;
+  const record = problems.length ? null : consoleTab
+    ? (data.console ? seriesSample(data) : null)
+    : seriesRecord(data);
+  const readOp = consoleTab ? SERIES_SAMPLE_GET : tabId === TAB_OVERVIEW ? SERIES_DESCRIPTOR_GET : null;
+  const status = problems.length ? "error" : record || !consoleTab ? "ready" : "empty";
+  const ops = status === "error" ? [] : [SERIES_TAB_SELECT];
+  const disabledOps = status === "error"
+    ? Object.keys(SERIES_OBJECTS).map((op) => ({ op, disabledReason: "INVALID_DESCRIPTOR" }))
+    : [];
+  if (readOp && status === "ready") ops.push(readOp);
+  if (readOp && status === "empty") disabledOps.push({ op: readOp, disabledReason: "SAMPLE_UNAVAILABLE" });
+  return {
+    "screen/id": `series.${tabId}`,
+    "screen/status": status,
+    view: { tab: tabId, tabs: status === "error" ? [] : tabsFor(data) },
+    data: status === "error" ? null : record,
+    nextCursor: null,
+    error: status === "error" ? { code: "INVALID_DESCRIPTOR", problems } : null,
+    pending: [],
+    ops,
+    disabledOps,
+    auditMeta: {
+      route: "local",
+      ontologyApiName: "itonami-series-app",
+      primaryObjectApiName: consoleTab ? "SeriesConsoleView" : "SeriesAppRecord",
+    },
+  };
+}
+
+/** Shared by human and agent callers. Tab selection returns view state and persists nothing. */
+export function executeSeriesOp(data, tabId, request, problems = []) {
+  const { op, params, actor, targetObjectApiName } = request;
+  if (actor?.kind !== "human" && actor?.kind !== "agent") throw new Error("INVALID_ACTOR_KIND");
+  if (!Object.hasOwn(SERIES_OBJECTS, op)) throw new Error("UNKNOWN_OPERATION");
+  const target = SERIES_OBJECTS[op];
+  if (targetObjectApiName !== target) throw new Error("TARGET_OBJECT_MISMATCH");
+  const screen = seriesScreen(data, tabId, problems);
+  if (!screen.ops.includes(op)) throw new Error("OPERATION_UNAVAILABLE");
+  let result;
+  if (op === SERIES_TAB_SELECT) {
+    if (!screen.view.tabs.some((tab) => tab.id === params?.tab)) throw new Error("INVALID_TAB");
+    result = seriesScreen(data, params.tab);
+  } else {
+    if (typeof params?.appId !== "string" || params.appId !== data.identity.id) throw new Error("INVALID_APP_ID");
+    result = screen.data;
+  }
+  return {
+    result,
+    audit: { op, actorKind: actor.kind, targetObjectApiName: target, effect: "read", route: "local" },
+  };
+}
+
+/** Same pure node shape as panelTree, for both the guest and trusted viewer. */
+export function seriesPanelTree(data, screen) {
+  const status = screen["screen/status"];
+  const panel = status === "error"
+    ? errorTree(screen.error.problems)
+    : status === "empty"
+      ? node("p", { role: "status" }, [text("操作卓の見本はありません。")])
+      : panelTree(data, screen.view.tab);
+  return node("div", { "data-screen-id": screen["screen/id"], "data-screen-status": status }, [panel]);
+}
+
+function seriesRecord(data) {
+  const { id, title, classification, source } = data.identity;
+  return {
+    appId: id, title, classification, source, version: data.version,
+    descriptorJson: JSON.stringify(data.descriptor),
+    sourcesJson: JSON.stringify(data.sources),
+  };
+}
+
+function seriesSample(data) {
+  return {
+    appId: data.identity.id,
+    dataMode: "sample",
+    sourcePath: SERIES_SAMPLE_PATH,
+    sampleJson: JSON.stringify(data.console),
+  };
+}
+
 /** A panel tree shown instead of every tab when the descriptor is broken. */
 export function errorTree(problems) {
   return node("div", {}, [
@@ -53,7 +148,7 @@ function overviewTree(data) {
 function consoleTree(console) {
   const parts = [
     node("h2", {}, [text("操作卓の見本")]),
-    node("p", { class: "sample-note" }, [text("この表示は docs/samples/operator-console.html の見本です。実データ（ライブ）ではありません。")]),
+    node("p", { class: "sample-note" }, [text(SERIES_SAMPLE_NOTE)]),
   ];
   if (console.title) parts.push(node("h3", {}, [text(console.title)]));
   if (console.badge) parts.push(node("p", { class: "badge" }, [text(console.badge)]));
@@ -101,8 +196,8 @@ function physicsTree(data) {
 
 /**
  * The attribution lines for the classification the app references. The
- * wording lives in one place, scripts/attribution.mjs, keyed by the
- * blueprint's classification key; build.mjs puts the lines for this app in
+ * wording lives in one place, scripts/attribution.ts, keyed by the
+ * blueprint's classification key; build.ts puts the lines for this app in
  * identity.attribution ({ ja, en } or null). This file only shows them and
  * never holds a literal. Never add a logo or imagery of the source
  * organisation (ILO, UNDP).

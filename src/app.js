@@ -3,7 +3,7 @@
 // files. When the descriptor is broken the app shows only an error.
 import data from "./data.js";
 import { applyOfflineClientPolicy, clientRuntimeProblems } from "./vendor/kotoba-client-runtime.js";
-import { errorTree, nextTab, panelTree, readSelectedTab, tabsFor, toElement, writeSelectedTab } from "./view.js";
+import { executeSeriesOp, nextTab, readSelectedTab, seriesPanelTree, seriesScreen, tabsFor, toElement, writeSelectedTab } from "./view.js";
 
 // The static headers stay authoritative; this per-document policy can only
 // narrow them further, never grant a new destination.
@@ -31,7 +31,7 @@ const problems = clientRuntimeProblems(data.descriptor, [], globalThis.location?
 if (problems.length > 0) {
   nav.replaceChildren();
   panel.setAttribute("aria-labelledby", "");
-  panel.replaceChildren(toElement(document, errorTree(problems)));
+  panel.replaceChildren(toElement(document, seriesPanelTree(data, seriesScreen(data, "overview", problems))));
 } else {
   const tabs = tabsFor(data);
   const key = identity.stateSchema;
@@ -39,6 +39,7 @@ if (problems.length > 0) {
   const buttons = new Map();
   for (const tab of tabs) {
     const button = document.createElement("button");
+    button.type = "button";
     button.setAttribute("role", "tab");
     button.id = `tab-${tab.id}`;
     button.textContent = tab.label;
@@ -56,6 +57,9 @@ if (problems.length > 0) {
   }
 
   function select(id, save) {
+    const { result: screen } = executeSeriesOp(data, current, {
+      op: "series.tab.select", params: { tab: id }, actor: { kind: "human" }, targetObjectApiName: "SeriesAppRecord",
+    });
     current = id;
     for (const tab of tabs) {
       const active = tab.id === id;
@@ -63,7 +67,7 @@ if (problems.length > 0) {
       buttons.get(tab.id).tabIndex = active ? 0 : -1;
     }
     panel.setAttribute("aria-labelledby", `tab-${id}`);
-    panel.replaceChildren(toElement(document, panelTree(data, id)));
+    panel.replaceChildren(toElement(document, seriesPanelTree(data, screen)));
     if (save) writeSelectedTab(storage, key, id);
   }
 
