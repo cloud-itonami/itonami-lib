@@ -1,6 +1,5 @@
-// Pure view model: repository data becomes a plain tree of nodes, and only
-// app.js turns those nodes into DOM elements. Nothing here touches the DOM,
-// so node tests can call every function in this file directly.
+// Repository data becomes a pure tree of view nodes. The viewer binding and
+// renderer use the document supplied by the caller.
 //
 // A node is { tag, attrs, children } for elements or { text } for text:
 // tag is an HTML tag name, attrs a plain object of attribute names to
@@ -73,25 +72,126 @@ export function seriesScreen(data, tabId, problems = []) {
 
 /** Shared by human and agent callers. Tab selection returns view state and persists nothing. */
 export function executeSeriesOp(data, tabId, request, problems = []) {
-  const { op, params, actor, targetObjectApiName } = request;
-  if (actor?.kind !== "human" && actor?.kind !== "agent") throw new Error("INVALID_ACTOR_KIND");
-  if (!Object.hasOwn(SERIES_OBJECTS, op)) throw new Error("UNKNOWN_OPERATION");
-  const target = SERIES_OBJECTS[op];
-  if (targetObjectApiName !== target) throw new Error("TARGET_OBJECT_MISMATCH");
+  const { op, params, actor, targetObjectApiName } = request ?? {};
+  const actorKind = actor?.kind;
+  const expectedTargetObjectApiName = typeof op === "string" && Object.hasOwn(SERIES_OBJECTS, op)
+    ? SERIES_OBJECTS[op] : null;
+  const context = {
+    op: typeof op === "string" ? op : null,
+    actorKind: typeof actorKind === "string" ? actorKind : null,
+    targetObjectApiName: typeof targetObjectApiName === "string" ? targetObjectApiName : null,
+    expectedTargetObjectApiName,
+    appId: data.identity.id,
+    screenId: `series.${tabId}`,
+    effect: expectedTargetObjectApiName ? "read" : null,
+    route: "local",
+    timestamp: new Date().toISOString(),
+  };
+  function reject(reason, field) {
+    throw new SeriesOperationError(Object.freeze({ ...context, outcome: "rejected", reason, field }));
+  }
+  if (actorKind !== "human" && actorKind !== "agent") reject("INVALID_ACTOR_KIND", "actor.kind");
+  if (!expectedTargetObjectApiName) reject("UNKNOWN_OPERATION", "op");
+  if (targetObjectApiName !== expectedTargetObjectApiName) reject("TARGET_OBJECT_MISMATCH", "targetObjectApiName");
   const screen = seriesScreen(data, tabId, problems);
-  if (!screen.ops.includes(op)) throw new Error("OPERATION_UNAVAILABLE");
+  if (!screen.ops.includes(op)) reject("OPERATION_UNAVAILABLE", "op");
   let result;
   if (op === SERIES_TAB_SELECT) {
-    if (!screen.view.tabs.some((tab) => tab.id === params?.tab)) throw new Error("INVALID_TAB");
-    result = seriesScreen(data, params.tab);
+    const tabId = params?.tab;
+    if (!screen.view.tabs.some((tab) => tab.id === tabId)) reject("INVALID_TAB", "params.tab");
+    result = seriesScreen(data, tabId);
   } else {
-    if (typeof params?.appId !== "string" || params.appId !== data.identity.id) throw new Error("INVALID_APP_ID");
+    const appId = params?.appId;
+    if (typeof appId !== "string" || appId !== data.identity.id) reject("INVALID_APP_ID", "params.appId");
     result = screen.data;
   }
   return {
     result,
-    audit: { op, actorKind: actor.kind, targetObjectApiName: target, effect: "read", route: "local" },
+    audit: Object.freeze({ ...context, outcome: "applied", reason: null, field: null }),
   };
+}
+
+export class SeriesOperationError extends Error {
+  constructor(audit) {
+    super(audit.reason);
+    this.name = "SeriesOperationError";
+    this.code = audit.reason;
+    this.audit = audit;
+  }
+}
+
+/** Bind both entry points to the same session-local dispatcher and audit history. */
+export function mountSeriesViewer(doc, data, { storage = null, problems = [] } = {}) {
+  const { classification, title, stateSchema } = data.identity;
+  doc.getElementById("classification").textContent = classification;
+  doc.getElementById("title").textContent = title;
+  const nav = doc.getElementById("tabs");
+  const panel = doc.getElementById("panel");
+  const tabs = tabsFor(data);
+  const buttons = new Map();
+  const audits = [];
+  let current = problems.length ? TAB_OVERVIEW : readSelectedTab(storage, stateSchema, tabs) ?? TAB_OVERVIEW;
+
+  function dispatchSeriesOperation(request, { saveTab = true } = {}) {
+    let outcome;
+    try {
+      outcome = executeSeriesOp(data, current, request, problems);
+    } catch (error) {
+      if (error instanceof SeriesOperationError) audits.push(error.audit);
+      throw error;
+    }
+    if (outcome.audit.op === SERIES_TAB_SELECT) {
+      render(outcome.result);
+      current = outcome.result.view.tab;
+      if (saveTab) writeSelectedTab(storage, stateSchema, current);
+    }
+    audits.push(outcome.audit);
+    return outcome;
+  }
+
+  function select(tab, saveTab) {
+    return dispatchSeriesOperation({
+      op: SERIES_TAB_SELECT, params: { tab }, actor: { kind: "human" }, targetObjectApiName: SERIES_OBJECTS[SERIES_TAB_SELECT],
+    }, { saveTab });
+  }
+
+  function render(screen) {
+    const selected = screen.view.tab;
+    for (const [id, button] of buttons) {
+      const active = id === selected;
+      button.setAttribute("aria-selected", String(active));
+      button.tabIndex = active ? 0 : -1;
+    }
+    panel.setAttribute("aria-labelledby", buttons.has(selected) ? `tab-${selected}` : "");
+    panel.replaceChildren(toElement(doc, seriesPanelTree(data, screen)));
+  }
+
+  if (problems.length) {
+    nav.replaceChildren();
+    render(seriesScreen(data, current, problems));
+  } else {
+    for (const tab of tabs) {
+      const button = doc.createElement("button");
+      button.type = "button";
+      button.id = `tab-${tab.id}`;
+      button.setAttribute("role", "tab");
+      button.textContent = tab.label;
+      button.addEventListener("click", () => select(tab.id));
+      button.addEventListener("keydown", (event) => {
+        const next = nextTab(tabs, current, event.key);
+        if (next !== current) {
+          select(next);
+          event.preventDefault();
+          buttons.get(next).focus();
+        }
+      });
+      nav.appendChild(button);
+      buttons.set(tab.id, button);
+    }
+    select(current, false);
+  }
+
+  return { dispatchSeriesOperation, readSeriesAudit: () => audits.slice() };
 }
 
 /** Same pure node shape as panelTree, for both the guest and trusted viewer. */

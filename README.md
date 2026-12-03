@@ -224,6 +224,12 @@ The console records carry `dataMode: "sample"` for agent consumers and the
 panel identifies the source sample for people. The app descriptor keeps its
 external communication operations empty.
 
+Both viewers retain applied and rejected operation audits for the current
+session. Rejections carry a reason, the rejected field, and the actor,
+operation, requested target, expected target, and screen context. The trusted
+viewer saves the selected tab after a successful selection and keeps the
+audit history in memory.
+
 `@itonami/series-app/osdk` exposes a read-only host adapter for an explicitly
 configured ontology and authentication provider. The browser viewer and
 restricted guest run entirely on bundled data.
