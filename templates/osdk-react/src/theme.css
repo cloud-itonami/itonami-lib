@@ -1,0 +1,73 @@
+@layer osdk.components, itonami.brand;
+
+@layer itonami.brand {
+  :root {
+    color-scheme: light;
+    --paper: #faf9f6;
+    --surface: #fff;
+    --ink: #182a24;
+    --border: #697d72;
+    --accent: #075e49;
+    --focus: #1257c2;
+    --error: #a5231b;
+    --target: 44px;
+    --osdk-surface-layer-primary: var(--paper);
+    --osdk-surface-border-color-default: var(--border);
+    --osdk-surface-background-color-default-rest: var(--surface);
+    --osdk-typography-color-default-rest: var(--ink);
+    --osdk-typography-color-primary-rest: var(--accent);
+    --osdk-typography-color-danger-rest: var(--error);
+    --osdk-table-header-bg: var(--surface);
+    --osdk-form-control-min-height: var(--target);
+  }
+
+  [data-bp-color-scheme="dark"] {
+    color-scheme: dark;
+    --paper: #11201a;
+    --surface: #182b23;
+    --ink: #eef7f2;
+    --border: #90aa9c;
+    --accent: #94dfc3;
+    --focus: #a4c5ff;
+    --error: #ffaea8;
+  }
+
+  @media (pointer: coarse) { :root { --target: 48px; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 1rem/1.55 system-ui, sans-serif; }
+  #root { isolation: isolate; }
+  main { max-inline-size: 48rem; margin-inline: auto; padding: clamp(1rem, 5vw, 3rem); }
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; }
+  h1, h2 { line-height: 1.2; }
+  .panel, dialog {
+    background: var(--surface);
+    color: var(--ink);
+    border: 1px solid var(--border);
+    border-radius: .75rem;
+    padding: clamp(1rem, 4vw, 2rem);
+  }
+  .panel { margin-block-start: 1rem; }
+  label { display: block; font-weight: 600; }
+  input, button, .skip {
+    min-block-size: var(--target);
+    min-inline-size: var(--target);
+    border: 1px solid var(--border);
+    border-radius: .4rem;
+    background: var(--surface);
+    color: var(--ink);
+    font: inherit;
+    padding: .55rem .8rem;
+  }
+  button { cursor: pointer; color: var(--accent); font-weight: 600; }
+  button[aria-disabled="true"] { cursor: wait; }
+  input { display: block; inline-size: 100%; margin-block: .35rem 1rem; }
+  :where(input, button, a, main):focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+  .skip { position: absolute; inset-inline-start: 1rem; inset-block-start: 1rem; transform: translateY(-200%); }
+  .skip:focus { transform: none; }
+  [role="alert"] { color: var(--error); }
+  [role="alert"]:empty, [role="status"]:empty { margin: 0; }
+  dialog { inline-size: min(28rem, calc(100vw - 2rem)); overflow-wrap: anywhere; }
+  dialog:modal { overscroll-behavior: contain; }
+  dialog::backdrop { background: rgb(0 0 0 / .6); overflow: hidden; overscroll-behavior: contain; }
+  .dialog-actions { display: flex; flex-wrap: wrap; gap: .7rem; justify-content: end; }
+}
