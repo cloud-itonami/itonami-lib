@@ -41,7 +41,8 @@ test("the lib is pinned by one commit SHA in package.json, Cargo.toml and the wo
   }
   assert.ok(!/\b(branch|tag)\s*=/.test(cargo), "no branch or tag pin");
   const lock = await readFile(join(APP, "pnpm-lock.yaml"), "utf8");
-  assert.ok(lock.includes(`cloud-itonami/itonami-lib#${rev}`) || lock.includes(`cloud-itonami/itonami-lib.git#${rev}`), "pnpm-lock.yaml resolves the same commit");
+  const seriesEntry = /^ {6}'@itonami\/series-app':\r?\n {8}specifier: .+\r?\n {8}version: (\S+)$/m.exec(lock);
+  assert.equal(seriesEntry?.[1], `https://codeload.github.com/cloud-itonami/itonami-lib/tar.gz/${rev}`, "pnpm-lock.yaml resolves the series package to the same commit");
   const cargoLock = await readFile(join(APP, "src-tauri/Cargo.lock"), "utf8");
   assert.ok(cargoLock.includes(`git+https://github.com/cloud-itonami/itonami-lib?rev=${rev}#${rev}`), "Cargo.lock resolves the same commit");
   const workflow = await readFile(join(REPO, ".github/workflows/app.yml"), "utf8");
