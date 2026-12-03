@@ -111,9 +111,9 @@ async function runtimeJson(app, name, sources) {
 }
 
 function httpsUrl(value) {
-  if (typeof value !== "string" || value.length > 512) return false;
-  const url = URL.parse(value);
-  return url?.protocol === "https:" && !url.username && !url.password && url.href === value;
+  if (typeof value !== "string" || value.length > 512 || !URL.canParse(value)) return false;
+  const url = new URL(value);
+  return url.protocol === "https:" && !url.username && !url.password && url.href === value;
 }
 
 function disclosureApp(disclosures, title, required) {
@@ -146,7 +146,7 @@ export async function readRuntimeConfig(app, identity, profile, settings, source
   const { requestedCapabilities = [], appOrigins = [] } = settings;
   if (!Array.isArray(requestedCapabilities) || !requestedCapabilities.every((value) => typeof value === "string")
       || !Array.isArray(appOrigins) || !appOrigins.every((value) => typeof value === "string"
-        && URL.parse(value)?.origin === value && value !== "null")) {
+        && URL.canParse(value) && new URL(value).origin === value)) {
     throw new Error("invalid package.json itonami.requestedCapabilities or itonami.appOrigins");
   }
   const connect = await validateClientRuntime(descriptor, requestedCapabilities, [], ["tauri://localhost", "https://tauri.localhost", "http://tauri.localhost", ...appOrigins], lib);
