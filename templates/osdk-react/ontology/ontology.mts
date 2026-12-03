@@ -1,6 +1,6 @@
 import { defineCreateObjectAction, defineObject } from "@osdk/maker";
 
-const text = { type: "string" } as const;
+const text = () => ({ type: "string" as const });
 
 export const review = defineObject({
   apiName: "TemplateReview",
@@ -8,7 +8,7 @@ export const review = defineObject({
   pluralDisplayName: "Template Reviews",
   primaryKeyPropertyApiName: "reviewId",
   titlePropertyApiName: "summary",
-  properties: { reviewId: text, summary: text },
+  properties: { reviewId: text(), summary: text() },
 });
 
 export const createReview = defineCreateObjectAction({

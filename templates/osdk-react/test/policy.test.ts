@@ -1,7 +1,23 @@
 // @vitest-environment node
+import { readFile } from "node:fs/promises";
+import type { OntologyIrToFullMetadataConverter } from "@osdk/generator-converters.ontologyir";
 import { expect, it } from "vitest";
 import { g2, guestViolations } from "../scripts/check-policy.mts";
 import { budget, checkBundle } from "../scripts/restricted-bundle.mts";
+
+it("preserves the review summary label and unique property display names in the compiled ontology", async () => {
+  const compiled = await readFile(new URL("../ontology/ontology.json", import.meta.url), "utf8");
+  const { ontology } = JSON.parse(compiled) as {
+    ontology: Parameters<typeof OntologyIrToFullMetadataConverter.getFullMetadataFromIr>[0];
+  };
+  const { objectTypes } = ontology;
+  expect(objectTypes.TemplateReview.objectType.propertyTypes.summary.displayMetadata.displayName).toBe("Summary");
+
+  for (const [apiName, { objectType }] of Object.entries(objectTypes)) {
+    const displayNames = Object.values(objectType.propertyTypes).map(property => property.displayMetadata.displayName);
+    expect(new Set(displayNames).size, apiName).toBe(displayNames.length);
+  }
+});
 
 it("checks guest syntax without matching inert strings or comments", () => {
   expect(guestViolations("sample.tsx", 'const note = "window.confirm()"; <button type={"button"} />')).toEqual([]);
