@@ -1,7 +1,7 @@
 # Security
 
 This repository is public and holds no credentials, no user data and no
-internal addresses. `scripts/check-public.mjs` (part of `npm test` and CI)
+internal addresses. `scripts/check-public.ts` (part of `pnpm test` and CI)
 fails on secrets, internal hosts and machine paths in tracked files.
 
 The app it builds is read-only: the host exposes one command,
