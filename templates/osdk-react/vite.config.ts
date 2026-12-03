@@ -1,4 +1,3 @@
-import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 import { checkTemplate } from "./scripts/check-policy.mts";
 import { restrictedBundle } from "./scripts/restricted-bundle.mts";
@@ -32,8 +31,12 @@ const restrictedGuest: Plugin = {
 };
 
 export default defineConfig({
-  plugins: [react(), restrictedGuest],
+  plugins: [restrictedGuest],
   publicDir: false,
+  // Preview serves the finished artifact. An inherited development environment
+  // must not introduce dev JSX calls or source paths into the embedded guest.
+  esbuild: { jsx: "automatic", jsxDev: false },
+  resolve: { conditions: ["module", "browser", "production"] },
   define: { "process.env.NODE_ENV": JSON.stringify("production") },
   build: {
     target: "es2022",

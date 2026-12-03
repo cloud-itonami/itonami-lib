@@ -12,6 +12,7 @@ const digest = (data: string | Buffer) => createHash("sha256").update(data).dige
 export function checkBundle(script: string, style: string, moduleIds: string[]) {
   const forbidden = moduleIds.find((id) => forbiddenModule.test(id) || g2.test(id));
   if (forbidden) throw new Error("Unexpected viewer or design-system module: " + forbidden);
+  if (moduleIds.some((id) => /jsx-dev-runtime/.test(id))) throw new Error("React development runtime in guest bundle");
   if (g2.test(script) || g2.test(style)) throw new Error("Disallowed design-system resource in bundle");
   if (/<\/script/i.test(script) || /<\/style|@import\b/i.test(style)) {
     throw new Error("Guest bundle cannot be embedded as a self-contained script and style");

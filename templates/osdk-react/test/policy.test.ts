@@ -28,6 +28,7 @@ it("blocks G2 resources, unexpected viewers, external CSS, and bundle overages",
   expect(g2.test("itonami-brand.css")).toBe(false);
   expect(checkBundle("console.log(1)", ".a{color:green}", ["@osdk/react-components/theme"])).toMatchObject({ javascript: 14 });
   expect(() => checkBundle("", "", ["@osdk/react-components/pdf-viewer.js"])).toThrow(/Unexpected viewer/);
+  expect(() => checkBundle("", "", ["react/jsx-dev-runtime.js"])).toThrow(/React development runtime/);
   expect(() => checkBundle("x".repeat(budget.javascript + 1), "", [])).toThrow(/javascript bundle exceeds/);
   expect(() => checkBundle("", ".a{background:url(https://offline.invalid/a)}", [])).toThrow(/non-bundled URL/);
 });
