@@ -23,6 +23,24 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: node scripts/check-public.mjs
+  osdk-react-template:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: templates/osdk-react
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: templates/osdk-react/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: templates/osdk-react/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - run: pnpm run build
   crates:
     # Hosted tooling: compiles and tests the two crates (tauri needs the macOS
     # WebView on this runner). Not a release artifact.
