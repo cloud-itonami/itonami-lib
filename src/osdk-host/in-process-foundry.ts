@@ -1,9 +1,10 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { aesGcmOpen, aesGcmSeal, equalBytes, fromHex, fromUtf8, hex, randomBytes, sha256Hex, utf8 } from "./bytes.ts";
 
 // Model-generic in-process Foundry v2 host (AWAI-4003 addendum v0.2), extracted from
 // app-itonami-kaikei and app-itonami-kokyaku osdk/in-process-foundry.mts. The Foundry API runs on
 // the device over a virtual origin; rows are sealed with AES-256-GCM and never leave in plaintext.
+// Isomorphic: WebCrypto and plain Uint8Array, so it runs in Node and in a Tauri/browser WebView.
+// Sealed entries are the durable form; decrypted rows are held in memory for queries.
 // Pin the sealed state to yataverse.com with ./encrypted-pin.ts.
 
 /** Yataverse registry RID of an itonami ontology apiName (docs/osdk-ontology-acceptance.md). */
@@ -96,9 +97,6 @@ function canonicalJson(value: unknown): string {
   return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson((value as Record<string, unknown>)[k])}`).join(",")}}`;
 }
 
-function sha256Hex(input: string | Buffer): string {
-  return createHash("sha256").update(input).digest("hex");
-}
 
 function computeEnvelopeCid(envelope: AeadEnvelope): string {
   return `cid:sha256:${sha256Hex(canonicalJson(envelope))}`;
@@ -111,8 +109,8 @@ function buildAadBuffer(ctx: {
   definitionDigest: string;
   recordKind: string;
   logicalId: string;
-}): Buffer {
-  return Buffer.from(
+}): Uint8Array {
+  return utf8(
     canonicalJson({
       appScope: ctx.appScope,
       storeId: ctx.storeId,
@@ -121,7 +119,6 @@ function buildAadBuffer(ctx: {
       recordKind: ctx.recordKind,
       logicalId: ctx.logicalId,
     }),
-    "utf8",
   );
 }
 
@@ -192,9 +189,10 @@ function extractStatic(val: Json): unknown {
 
 export interface ModelMeta { id: string; displayName?: string; description?: string }
 
-/** Read a compiled @osdk/maker ontology.json (e.g. `new URL("./ontology.json", import.meta.url)`). */
-export function loadOntologyModel(path: string | URL, meta: ModelMeta): ParsedModel {
-  return parseOntologyIr(readFileSync(path, "utf8"), meta);
+/** Node: read a compiled @osdk/maker ontology.json. In a WebView, pass its text to parseOntologyIr. */
+export async function loadOntologyModel(path: string | URL, meta: ModelMeta): Promise<ParsedModel> {
+  const { readFile } = await import("node:fs/promises");
+  return parseOntologyIr(await readFile(path, "utf8"), meta);
 }
 
 /** Parse maker IR text into the host model; the digest binds sealed rows to this exact definition. */
@@ -344,8 +342,9 @@ export class InProcessFoundryHost {
   readonly appScope: string;
   readonly storeId: string;
   readonly keyId: string;
-  private readonly keyBytes: Buffer;
+  private readonly keyBytes: Uint8Array;
   private entries = new Map<string, CommittedEnvelopeEntry>();
+  private rows = new Map<string, Json>();
   private usedNonces = new Set<string>();
   private nonceCounter = 0;
   private commitSeq = 0;
@@ -365,7 +364,7 @@ export class InProcessFoundryHost {
     if (key.length !== 32) {
       throw new InProcessFoundryError("KEY_INVALID", "AEAD key must be exactly 32 bytes (AES-256-GCM)", 500);
     }
-    this.keyBytes = Buffer.from(key);
+    this.keyBytes = Uint8Array.from(key);
     this.trustedAnchorSeq = options.expectedRollbackAnchorSeq ?? 0;
   }
 
@@ -381,79 +380,60 @@ export class InProcessFoundryHost {
     return `${objectType}::${pk}`;
   }
 
-  private nextUniqueNonce(): Buffer {
+  private nextUniqueNonce(): Uint8Array {
     this.nonceCounter += 1;
-    const buf = Buffer.alloc(12);
-    buf.writeBigUInt64BE(BigInt(this.nonceCounter), 0);
-    randomBytes(4).copy(buf, 8);
-    const hex = buf.toString("hex");
-    if (this.usedNonces.has(hex)) {
+    const nonce = new Uint8Array(12);
+    new DataView(nonce.buffer).setBigUint64(0, BigInt(this.nonceCounter));
+    nonce.set(randomBytes(4), 8);
+    const nonceHex = hex(nonce);
+    if (this.usedNonces.has(nonceHex)) {
       throw new InProcessFoundryError("NONCE_REUSE_FORBIDDEN", "Nonce reuse detected; refusing write", 500);
     }
-    this.usedNonces.add(hex);
-    return buf;
+    this.usedNonces.add(nonceHex);
+    return nonce;
   }
 
-  private sealRow(objectType: string, pk: string, row: Json): CommittedEnvelopeEntry {
-    this.guard?.(row, `${objectType}:${pk}`);
-    const nonce = this.nextUniqueNonce();
-    const aad = buildAadBuffer({
+  private aadFor(recordKind: string, logicalId: string): Uint8Array {
+    return buildAadBuffer({
       appScope: this.appScope,
       storeId: this.storeId,
       ontologyRid: this.model.rid,
       definitionDigest: this.model.definitionDigest,
-      recordKind: objectType,
-      logicalId: pk,
+      recordKind,
+      logicalId,
     });
-    const cipher = createCipheriv("aes-256-gcm", this.keyBytes, nonce);
-    cipher.setAAD(aad);
-    const plaintext = Buffer.from(canonicalJson(row), "utf8");
-    const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
-    const tag = cipher.getAuthTag();
+  }
+
+  /** Seal one row. Commit order (seq, head CID) is assigned by commitSealed. */
+  private async sealRow(objectType: string, pk: string, row: Json): Promise<{ cid: string; envelope: AeadEnvelope }> {
+    this.guard?.(row, `${objectType}:${pk}`);
+    const nonce = this.nextUniqueNonce();
+    const aad = this.aadFor(objectType, pk);
+    const sealed = await aesGcmSeal(this.keyBytes, nonce, aad, utf8(canonicalJson(row)));
     const envelope: AeadEnvelope = {
       version: 1,
       profile: HOST_PROFILE_VERSION,
       keyId: this.keyId,
-      nonceHex: nonce.toString("hex"),
-      ciphertextHex: encrypted.toString("hex"),
-      tagHex: tag.toString("hex"),
+      nonceHex: hex(nonce),
+      ciphertextHex: hex(sealed.subarray(0, sealed.length - 16)),
+      tagHex: hex(sealed.subarray(sealed.length - 16)),
       aadDigestHex: sha256Hex(aad),
     };
-    const cid = computeEnvelopeCid(envelope);
-    this.commitSeq += 1;
-    this.headCid = sha256Hex(`${this.headCid}:${cid}:${this.commitSeq}`);
-    return { cid, envelope, recordKind: objectType, logicalId: pk, seq: this.commitSeq };
+    return { cid: computeEnvelopeCid(envelope), envelope };
   }
 
-  private unsealEntry(entry: CommittedEnvelopeEntry, expectedKind: string, expectedId: string): Json {
+  private async unsealEntry(entry: CommittedEnvelopeEntry, expectedKind: string, expectedId: string): Promise<Json> {
     const actualCid = computeEnvelopeCid(entry.envelope);
     if (actualCid !== entry.cid) {
       throw new InProcessFoundryError("CID_MISMATCH", `CID verification failed for ${expectedKind}:${expectedId}`, 500);
     }
-    const aad = buildAadBuffer({
-      appScope: this.appScope,
-      storeId: this.storeId,
-      ontologyRid: this.model.rid,
-      definitionDigest: this.model.definitionDigest,
-      recordKind: expectedKind,
-      logicalId: expectedId,
-    });
+    const aad = this.aadFor(expectedKind, expectedId);
     if (entry.envelope.aadDigestHex !== sha256Hex(aad)) {
       throw new InProcessFoundryError("AAD_MISMATCH", `AAD context mismatch for ${expectedKind}:${expectedId}`, 403);
     }
     try {
-      const decipher = createDecipheriv(
-        "aes-256-gcm",
-        this.keyBytes,
-        Buffer.from(entry.envelope.nonceHex, "hex"),
-      );
-      decipher.setAAD(aad);
-      decipher.setAuthTag(Buffer.from(entry.envelope.tagHex, "hex"));
-      const dec = Buffer.concat([
-        decipher.update(Buffer.from(entry.envelope.ciphertextHex, "hex")),
-        decipher.final(),
-      ]);
-      return JSON.parse(dec.toString("utf8")) as Json;
+      const sealed = new Uint8Array([...fromHex(entry.envelope.ciphertextHex), ...fromHex(entry.envelope.tagHex)]);
+      return JSON.parse(fromUtf8(await aesGcmOpen(this.keyBytes, fromHex(entry.envelope.nonceHex), aad, sealed))) as Json;
     } catch {
       throw new InProcessFoundryError("AEAD_AUTH_FAILED", `AEAD verification failed for ${expectedKind}:${expectedId}`, 403);
     }
@@ -474,8 +454,9 @@ export class InProcessFoundryHost {
     };
   }
 
-  restoreEncryptedSnapshot(snapshot: EncryptedSnapshot, keyBytes: Uint8Array, trustedAnchorSeq = this.trustedAnchorSeq): void {
-    if (keyBytes.length !== 32 || !Buffer.from(keyBytes).equals(this.keyBytes)) {
+  /** Verify and load a snapshot; nothing changes unless every entry opens. */
+  async restoreEncryptedSnapshot(snapshot: EncryptedSnapshot, keyBytes: Uint8Array, trustedAnchorSeq = this.trustedAnchorSeq): Promise<void> {
+    if (keyBytes.length !== 32 || !equalBytes(keyBytes, this.keyBytes)) {
       throw new InProcessFoundryError("KEY_MISSING_OR_MISMATCH", "Cannot restore encrypted snapshot with missing or wrong key", 403);
     }
     if (snapshot.appScope !== this.appScope || snapshot.storeId !== this.storeId || snapshot.ontologyRid !== this.model.rid) {
@@ -488,11 +469,16 @@ export class InProcessFoundryHost {
       throw new InProcessFoundryError("ROLLBACK_DETECTED", `Commit seq ${snapshot.commitSeq} < trusted anchor ${trustedAnchorSeq}`, 409);
     }
     const nextEntries = new Map<string, CommittedEnvelopeEntry>();
+    const nextRows = new Map<string, Json>();
     for (const [k, entry] of Object.entries(snapshot.entries)) {
-      this.unsealEntry(entry, entry.recordKind, entry.logicalId);
+      if (k !== this.slotKey(entry.recordKind, entry.logicalId)) {
+        throw new InProcessFoundryError("SLOT_MISMATCH", `Entry ${k} is filed under the wrong slot`, 422);
+      }
+      nextRows.set(k, await this.unsealEntry(entry, entry.recordKind, entry.logicalId));
       nextEntries.set(k, entry);
     }
     this.entries = nextEntries;
+    this.rows = nextRows;
     this.commitSeq = snapshot.commitSeq;
     this.headCid = snapshot.headCid;
     this.nonceCounter = Math.max(this.nonceCounter, snapshot.lastNonceCounter);
@@ -510,17 +496,14 @@ export class InProcessFoundryHost {
   }
 
   readRow(objectType: string, pk: string): Json | undefined {
-    const entry = this.entries.get(this.slotKey(objectType, pk));
-    if (!entry) return undefined;
-    return this.unsealEntry(entry, objectType, pk);
+    const row = this.rows.get(this.slotKey(objectType, pk));
+    return row ? structuredClone(row) : undefined;
   }
 
   readAllRows(objectType: string): Json[] {
     const rows: Json[] = [];
-    for (const entry of this.entries.values()) {
-      if (entry.recordKind === objectType) {
-        rows.push(this.unsealEntry(entry, objectType, entry.logicalId));
-      }
+    for (const [slot, entry] of this.entries) {
+      if (entry.recordKind === objectType) rows.push(structuredClone(this.rows.get(slot)!));
     }
     return rows;
   }
@@ -931,7 +914,7 @@ export class InProcessFoundryHost {
         return jsonRes(200, this.actionTypeWire(action));
       }
 
-      const rawBody = init?.body ? (typeof init.body === "string" ? init.body : Buffer.from(init.body as ArrayBuffer).toString("utf8")) : "";
+      const rawBody = init?.body ? (typeof init.body === "string" ? init.body : new TextDecoder().decode(init.body as ArrayBuffer)) : "";
       const body = rawBody ? (JSON.parse(rawBody) as Json) : {};
 
       if (collection === "objects" && a) {
@@ -981,14 +964,17 @@ export class InProcessFoundryHost {
         if (validation.result === "INVALID" || body.options?.mode === "VALIDATE_ONLY") {
           return jsonRes(200, { validation });
         }
-        const staged: Array<{ slot: string; entry: CommittedEnvelopeEntry; type: "addObject" | "modifyObject"; objectType: string; pk: string }> = [];
-        for (const p of planned) {
-          const entry = this.sealRow(p.objectType, p.pk, p.row);
-          staged.push({ slot: this.slotKey(p.objectType, p.pk), entry, type: p.type, objectType: p.objectType, pk: p.pk });
-        }
-        for (const item of staged) {
-          this.entries.set(item.slot, item.entry);
-        }
+        // Seal everything first; only then assign commit order and apply, so a failure changes nothing.
+        const sealed = [];
+        for (const p of planned) sealed.push({ ...p, slot: this.slotKey(p.objectType, p.pk), ...(await this.sealRow(p.objectType, p.pk, p.row)) });
+        const staged = sealed.map((item) => {
+          this.commitSeq += 1;
+          this.headCid = sha256Hex(`${this.headCid}:${item.cid}:${this.commitSeq}`);
+          const entry: CommittedEnvelopeEntry = { cid: item.cid, envelope: item.envelope, recordKind: item.objectType, logicalId: item.pk, seq: this.commitSeq };
+          this.entries.set(item.slot, entry);
+          this.rows.set(item.slot, structuredClone(item.row));
+          return { type: item.type, objectType: item.objectType, pk: item.pk };
+        });
         if (body.options?.returnEdits === "ALL") {
           const edits = staged.map((s) => ({ type: s.type, primaryKey: s.pk, objectType: s.objectType }));
           return jsonRes(200, {

@@ -64,12 +64,15 @@ ciphertext (decision 2026-12-06). Apps pin this repository by commit SHA, like t
 
 ```ts
 import { InProcessFoundryHost, VIRTUAL_ORIGIN, createSnapshotPinner, loadOntologyModel, ontologyRidOf } from "@itonami/series-app/osdk-host";
-const model = loadOntologyModel(new URL("./ontology.json", import.meta.url), { id: "itonami-kumade" });
+const model = await loadOntologyModel(new URL("./ontology.json", import.meta.url), { id: "itonami-kumade" }); // WebView: parseOntologyIr(text, { id })
 const host = new InProcessFoundryHost({ model, keyBytes, storeId });
 const client = createClient(VIRTUAL_ORIGIN, ontologyRidOf(model.id), getToken, {}, host.fetchFn);
 const { packId } = await createSnapshotPinner(host, keyBytes, { broker }).pin();
 ```
 
+- Isomorphic: WebCrypto and `Uint8Array` only, so it runs in Node and in a Tauri/browser WebView
+  (checked in Chromium). The IPLD codecs are its own and are tested byte for byte against
+  yataverse's reference implementation in `vendor/yataverse/`.
 - Rows are sealed with AES-256-GCM (unique nonces, AAD bound to app scope, store, ontology RID and
   definition digest); reads and actions never leave the virtual origin.
 - `pin()` seals the whole snapshot again (object types and keys included) under an HKDF pack key,

@@ -9,11 +9,12 @@ change lands).
 - `@itonami/series-app/osdk-host`: the on-device Foundry v2 host and its encrypted pins on
   yataverse.com, shared by the OSDK apps (kaikei, kokyaku, kaisha, mottai, kumade,
   cloud-itonami-app). `InProcessFoundryHost` takes any compiled `@osdk/maker` ontology
-  (`loadOntologyModel`), enforces closed `oneOf` lists and integer/long/double types, and takes an
+  (`loadOntologyModel` in Node, `parseOntologyIr` anywhere), runs in Node and in a WebView
+  (WebCrypto, no Buffer), enforces closed `oneOf` lists and integer/long/double types, and takes an
   optional `guard` (for example `assertNoPlaintextPiiEgress`). `createSnapshotPinner` seals the
-  whole store into one encrypted DAG-CBOR block in a CARv1 and pins it with yataverse's Drive pack
-  client (`awai.fs` upload/download, each-operation consent). `vendor/yataverse/` holds yataverse's
-  codecs and pack client at c171fd92 (`PROVENANCE.json`).
+  whole store into one encrypted DAG-CBOR block in a CARv1 and pins it with the Drive pack
+  protocol (`awai.fs` upload/download, each-operation consent). `vendor/yataverse/` holds
+  yataverse's codecs and pack client at c171fd92 (`PROVENANCE.json`) as the test reference.
 
 release.json shape: unchanged.
 

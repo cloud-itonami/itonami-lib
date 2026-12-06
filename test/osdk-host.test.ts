@@ -13,8 +13,12 @@ import {
   VIRTUAL_ORIGIN,
   YATAVERSE_ORIGIN,
   assertNoPlaintextPiiEgress,
+  createPackClient,
   createSnapshotPinner,
+  encodeDagCbor,
   loadOntologyModel,
+  parseCarV1Single,
+  sealSnapshotPack,
   ontologyRidOf,
   packOperations,
   type Broker,
@@ -23,12 +27,14 @@ import {
 
 const root = join(import.meta.dirname, "..");
 const vendorDir = join(root, "vendor", "yataverse");
-const { parseCar } = await import(pathToFileURL(join(vendorDir, "car.mts")).href);
-const { verifyBlock } = await import(pathToFileURL(join(vendorDir, "cid.mts")).href);
+const { parseCar, encodeCarV1 } = await import(pathToFileURL(join(vendorDir, "car.mts")).href);
+const { verifyBlock, cidFor } = await import(pathToFileURL(join(vendorDir, "cid.mts")).href);
+const yDagCbor = await import(pathToFileURL(join(vendorDir, "dag-cbor.mts")).href);
+const { createDrivePackClient } = await import(pathToFileURL(join(vendorDir, "drive-packs.mts")).href);
 const sha256Hex = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 
 // Fixture: app-itonami-kumade's compiled ontology (closed oneOf lists, long properties, a link).
-const model = loadOntologyModel(join(import.meta.dirname, "fixtures", "osdk-host", "kumade.ontology.json"), { id: "itonami-kumade" });
+const model = await loadOntologyModel(join(import.meta.dirname, "fixtures", "osdk-host", "kumade.ontology.json"), { id: "itonami-kumade" });
 const action = (apiName: string) => ({ type: "action", apiName }) as never;
 const object = (apiName: string) => ({ type: "object", apiName }) as never;
 
@@ -125,5 +131,77 @@ test("pin descriptor entries and the vendored yataverse files match their pins",
   const provenance = JSON.parse(await readFile(join(vendorDir, "PROVENANCE.json"), "utf8"));
   for (const [path, digest] of Object.entries(provenance.files as Record<string, string>)) {
     assert.equal(sha256Hex(await readFile(join(vendorDir, path.replace(/^src\//, "")))), digest, path);
+  }
+});
+
+test("isomorphic codecs agree byte for byte with yataverse's reference implementation", async () => {
+  const { sha256Hex: ours } = await import("../src/osdk-host/bytes.ts");
+  for (const n of [0, 1, 55, 56, 63, 64, 65, 1000, 100_000]) {
+    const input = randomBytes(n);
+    assert.equal(ours(input), sha256Hex(input), `sha256 of ${n} bytes`);
+  }
+  const host = new InProcessFoundryHost({ model, keyBytes: randomBytes(32), storeId: "s" });
+  const sealed = await sealSnapshotPack(host.exportEncryptedSnapshot(), randomBytes(32));
+  // Our CAR parses with yataverse's parser, and its root/block re-encode to the same bytes there.
+  const theirs = parseCar(sealed.car);
+  assert.deepEqual(theirs.roots, [sealed.rootCid]);
+  assert.equal(cidFor(theirs.blocks[0].bytes, 0x71), sealed.rootCid);
+  const decoded = yDagCbor.decodeDagCbor(theirs.blocks[0].bytes).value as Map<string, unknown>;
+  const reencoded = yDagCbor.encodeDagCbor({ v: 1, profile: decoded.get("profile"), nonce: decoded.get("nonce"), ciphertext: decoded.get("ciphertext") });
+  assert.deepEqual(reencoded, theirs.blocks[0].bytes, "same canonical DAG-CBOR");
+  assert.deepEqual(new Uint8Array(encodeCarV1([sealed.rootCid], [{ cid: sealed.rootCid, bytes: theirs.blocks[0].bytes }])), sealed.car, "same CARv1 bytes");
+  // And a CAR written by yataverse parses with ours.
+  const block = new Uint8Array(encodeDagCbor({ a: 1, b: "x" }));
+  const cid = cidFor(block, 0x71);
+  assert.equal(parseCarV1Single(new Uint8Array(encodeCarV1([cid], [{ cid, bytes: block }]))).cid.toString(), cid);
+});
+
+test("the pack client makes the same broker calls as yataverse's createDrivePackClient", async () => {
+  const calls = (log: string[]) => {
+    const y = fakeYataverse();
+    return { broker: { invoke: async (sel: BrokerSelector, req: { input: string; init: RequestInit }) => {
+      log.push(`${sel.service}/${sel.operation} ${req.init.method} ${req.input} ${new Headers(req.init.headers).get("content-type") ?? ""}`);
+      return y.broker.invoke({ ...sel, capability: PACK_CAPABILITY }, req);
+    } } };
+  };
+  const host = new InProcessFoundryHost({ model, keyBytes: randomBytes(32), storeId: "s" });
+  const { car } = await sealSnapshotPack(host.exportEncryptedSnapshot(), randomBytes(32));
+  const ourLog: string[] = [], theirLog: string[] = [];
+  const ourId = await createPackClient({ broker: calls(ourLog).broker }).publish(car);
+  const theirId = await createDrivePackClient({ origin: YATAVERSE_ORIGIN, capability: PACK_CAPABILITY, broker: calls(theirLog).broker, sha256: async (b: Uint8Array) => sha256Hex(b) }).publish(car);
+  assert.equal(ourId, theirId);
+  assert.deepEqual(ourLog, theirLog);
+});
+
+test("rows sealed by the earlier Node-crypto hosts (kaikei, kokyaku) restore unchanged", async () => {
+  const { createCipheriv } = await import("node:crypto");
+  const keyBytes = randomBytes(32);
+  const host = new InProcessFoundryHost({ model, keyBytes, storeId: "legacy" });
+  const { client } = { client: createClient(VIRTUAL_ORIGIN, ontologyRidOf("itonami-kumade"), async () => "t", { logger: undefined } as never, host.fetchFn) };
+  await (client as any)(action("record-crawl-run")).applyAction(run, { $returnEdits: true });
+  const snap = host.exportEncryptedSnapshot();
+  // Re-seal the row exactly as the Node hosts did (createCipheriv, tag stored apart) and restore it.
+  const [slot, entry] = Object.entries(snap.entries)[0]!;
+  const row = host.readRow("CrawlRun", "run-secret-7")!;
+  const canonical = (v: any): string => v === null || typeof v !== "object" ? JSON.stringify(v) : Array.isArray(v) ? `[${v.map(canonical).join(",")}]` : `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(",")}}`;
+  const aad = Buffer.from(canonical({ appScope: snap.appScope, storeId: snap.storeId, ontologyRid: snap.ontologyRid, definitionDigest: snap.definitionDigest, recordKind: "CrawlRun", logicalId: "run-secret-7" }), "utf8");
+  const nonce = Buffer.from(entry.envelope.nonceHex, "hex");
+  const cipher = createCipheriv("aes-256-gcm", keyBytes, nonce);
+  cipher.setAAD(aad);
+  const ct = Buffer.concat([cipher.update(Buffer.from(canonical(row), "utf8")), cipher.final()]);
+  assert.equal(ct.toString("hex"), entry.envelope.ciphertextHex, "same ciphertext layout");
+  assert.equal(cipher.getAuthTag().toString("hex"), entry.envelope.tagHex, "same tag layout");
+  const fresh = new InProcessFoundryHost({ model, keyBytes, storeId: "legacy" });
+  await fresh.restoreEncryptedSnapshot({ ...snap, entries: { [slot]: entry } }, keyBytes);
+  assert.equal(fresh.readRow("CrawlRun", "run-secret-7")?.status, "page-cap");
+});
+
+test("the host and pin layer use no Node built-ins, so they run in a WebView", async () => {
+  for (const file of ["bytes.ts", "ipld.ts", "in-process-foundry.ts", "encrypted-pin.ts", "index.ts"]) {
+    const text = await readFile(join(root, "src", "osdk-host", file), "utf8");
+    const code = text.split("\n").filter((l) => !l.trim().startsWith("//")).join("\n");
+    assert.ok(!/\bBuffer\b/.test(code), `${file} uses Buffer`);
+    const nodeImports = [...code.matchAll(/from "node:[^"]+"|import\("node:[^"]+"\)/g)].map((m) => m[0]);
+    assert.deepEqual(nodeImports, file === "in-process-foundry.ts" ? ['import("node:fs/promises")'] : [], `${file} imports Node built-ins`);
   }
 });
