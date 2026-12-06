@@ -55,6 +55,29 @@ https. `tauri` stays pinned in the shell's `Cargo.toml` as `=3.0.0-alpha.6`,
 the same as in `itonami-series-host`, because `generate_context!()` expands in
 the repository's own crate. A bump changes both at once.
 
+
+## On-device Foundry host (`@itonami/series-app/osdk-host`)
+
+For the OSDK apps (`app-itonami-kaikei`, `-kokyaku`, `-kaisha`, `-mottai`, `-kumade`,
+`-cloud-itonami-app`): the Foundry v2 API runs on the device, and yataverse.com stores only
+ciphertext (decision 2026-12-06). Apps pin this repository by commit SHA, like the series apps.
+
+```ts
+import { InProcessFoundryHost, VIRTUAL_ORIGIN, createSnapshotPinner, loadOntologyModel, ontologyRidOf } from "@itonami/series-app/osdk-host";
+const model = loadOntologyModel(new URL("./ontology.json", import.meta.url), { id: "itonami-kumade" });
+const host = new InProcessFoundryHost({ model, keyBytes, storeId });
+const client = createClient(VIRTUAL_ORIGIN, ontologyRidOf(model.id), getToken, {}, host.fetchFn);
+const { packId } = await createSnapshotPinner(host, keyBytes, { broker }).pin();
+```
+
+- Rows are sealed with AES-256-GCM (unique nonces, AAD bound to app scope, store, ontology RID and
+  definition digest); reads and actions never leave the virtual origin.
+- `pin()` seals the whole snapshot again (object types and keys included) under an HKDF pack key,
+  stores it as one DAG-CBOR block (CIDv1, the pack root) in a CARv1 and uploads it to
+  `https://yataverse.com/awai-drive/v1/packs/<sha256>` through the canonical broker;
+  `packOperations()` gives the descriptor entries. `restore(packId, anchor)` checks digest, CID,
+  AEAD, store binding and the rollback anchor.
+
 ## The CLI
 
 Run in the repository's `app/` directory (`pnpm run …` maps to these):

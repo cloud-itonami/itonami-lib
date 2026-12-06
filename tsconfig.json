@@ -10,5 +10,5 @@
     "outDir": "dist",
     "rewriteRelativeImportExtensions": true
   },
-  "include": [".generated/sdk/**/*.ts", "ontology/series.ts", "scripts/generate-sdk.ts", "src/series-client.ts"]
+  "include": [".generated/sdk/**/*.ts", "ontology/series.ts", "scripts/generate-sdk.ts", "src/series-client.ts", "src/osdk-host/*.ts"]
 }

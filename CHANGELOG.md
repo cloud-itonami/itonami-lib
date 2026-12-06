@@ -4,6 +4,19 @@ Every entry names any change to the shape of `dist/release.json` (the Store
 catalog, awai-os `series-catalog.py`, reads it; tell Itonami before such a
 change lands).
 
+## Unreleased
+
+- `@itonami/series-app/osdk-host`: the on-device Foundry v2 host and its encrypted pins on
+  yataverse.com, shared by the OSDK apps (kaikei, kokyaku, kaisha, mottai, kumade,
+  cloud-itonami-app). `InProcessFoundryHost` takes any compiled `@osdk/maker` ontology
+  (`loadOntologyModel`), enforces closed `oneOf` lists and integer/long/double types, and takes an
+  optional `guard` (for example `assertNoPlaintextPiiEgress`). `createSnapshotPinner` seals the
+  whole store into one encrypted DAG-CBOR block in a CARv1 and pins it with yataverse's Drive pack
+  client (`awai.fs` upload/download, each-operation consent). `vendor/yataverse/` holds yataverse's
+  codecs and pack client at c171fd92 (`PROVENANCE.json`).
+
+release.json shape: unchanged.
+
 ## v0.1.3 (2026-11-22)
 
 - restricted-wasm-v1 runtime: kotoba-lang/kotoba PR #1372 (KOTOBA-968,
