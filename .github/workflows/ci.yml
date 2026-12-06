@@ -11,18 +11,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 10.17.1 }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: npm ci
-      - run: npm test
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
   public:
     # The no-secrets / no-internal-URL check on its own, so it shows by name.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 10.17.1 }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: node scripts/check-public.mjs
+      - run: node scripts/check-public.ts
   osdk-react-template:
     runs-on: ubuntu-latest
     defaults:
@@ -56,10 +61,12 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 10.17.1 }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: rustup update stable && rustup default stable && rustc --version
-      - run: npm ci
+      - run: pnpm install --frozen-lockfile
       - name: init the pilot fixture
         run: |
           set -eu
@@ -67,10 +74,10 @@ jobs:
           mkdir -p "$fx/app"
           printf '%s\n' '[{:itonami.blueprint/id "cloud-itonami-isco-2423"' ' :itonami.blueprint/name "Community Careers Practice"' ' :itonami.blueprint/isco-08 "2423"' ' :itonami.blueprint/license "AGPL-3.0-or-later"}]' > "$fx/blueprint.edn"
           echo '{"version":"0.1.0"}' > "$fx/app/package.json"
-          node bin/itonami-app.mjs init "$fx" --repo cloud-itonami-isco-2423 --lib-path "$GITHUB_WORKSPACE"
+          node bin/itonami-app.ts init "$fx" --repo cloud-itonami-isco-2423 --lib-path "$GITHUB_WORKSPACE"
           git -C "$fx" init -q && git -C "$fx" add . && git -C "$fx" -c user.name=ci -c user.email=ci@example.invalid commit -q -m fixture
           echo "FX=$fx" >> "$GITHUB_ENV"
-      - run: node "$GITHUB_WORKSPACE/bin/itonami-app.mjs" test
+      - run: node "$GITHUB_WORKSPACE/bin/itonami-app.ts" test
         working-directory: ${{ env.FX }}/app
       - run: cargo build
         working-directory: ${{ env.FX }}/app/src-tauri

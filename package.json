@@ -9,44 +9,67 @@
   },
   "type": "module",
   "bin": {
-    "itonami-app": "bin/itonami-app.mjs"
+    "itonami-app": "./dist/bin/itonami-app.js"
   },
   "exports": {
-    "./build": "./scripts/build.mjs",
-    "./identity": "./scripts/identity.mjs",
-    "./edn": "./scripts/edn.mjs",
-    "./icon": "./scripts/icon.mjs",
-    "./console": "./scripts/console.mjs",
-    "./attribution": "./scripts/attribution.mjs",
-    "./license": "./scripts/license.mjs",
-    "./init": "./scripts/init.mjs",
-    "./android": "./scripts/android.mjs",
-    "./android-manifest": "./scripts/android-manifest.mjs",
-    "./verify-apk": "./scripts/verify-apk.mjs",
+    "./build": "./dist/scripts/build.js",
+    "./identity": "./dist/scripts/identity.js",
+    "./edn": "./dist/scripts/edn.js",
+    "./icon": "./dist/scripts/icon.js",
+    "./console": "./dist/scripts/console.js",
+    "./attribution": "./dist/scripts/attribution.js",
+    "./license": "./dist/scripts/license.js",
+    "./init": "./dist/scripts/init.js",
+    "./android": "./dist/scripts/android.js",
+    "./android-manifest": "./dist/scripts/android-manifest.js",
+    "./verify-apk": "./dist/scripts/verify-apk.js",
     "./view": "./src/view.js",
     "./package.json": "./package.json",
-    "./form": "./src/form.js"
+    "./form": "./src/form.js",
+    "./osdk": {
+      "types": "./dist/src/series-client.d.ts",
+      "default": "./dist/src/series-client.js"
+    },
+    "./osdk-host": {
+      "types": "./dist/src/osdk-host/index.d.ts",
+      "default": "./dist/src/osdk-host/index.js"
+    }
   },
   "files": [
-    "bin/",
-    "scripts/*.mjs",
-    "!scripts/bump-series.mjs",
-    "!scripts/check-public.mjs",
+    "dist/bin/",
+    "dist/scripts/",
+    "!dist/scripts/bump-series.js",
+    "dist/test/app/",
+    "dist/src/",
+    "dist/.generated/sdk/",
     "scripts/trusted-page-v1-existing.txt",
     "src/",
     "vendor/",
     "android/",
     "templates/",
-    "test/app/",
     "CHANGELOG.md"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=22.18"
   },
   "scripts": {
-    "test": "node --test --test-concurrency=1 test/*.test.mjs && node scripts/check-public.mjs"
+    "generate:sdk": "node scripts/generate-sdk.ts",
+    "typecheck": "pnpm generate:sdk && tsc --noEmit",
+    "build": "pnpm generate:sdk && tsc -p tsconfig.package.json && tsc",
+    "prepare": "pnpm run build",
+    "test": "pnpm run build && node --test --test-concurrency=1 test/*.test.ts && node scripts/check-public.ts"
   },
   "dependencies": {
-    "@tauri-apps/cli": "3.0.0-alpha.6"
+    "@tauri-apps/cli": "3.0.0-alpha.6",
+    "@osdk/api": "2.95.0",
+    "@osdk/client": "2.95.0"
+  },
+  "packageManager": "pnpm@10.17.1",
+  "devDependencies": {
+    "@osdk/generator": "2.95.0",
+    "@osdk/generator-converters.ontologyir": "2.95.0",
+    "@osdk/maker": "0.94.0",
+    "@types/node": "24.13.2",
+    "typescript": "5.9.3"
   }
 }
