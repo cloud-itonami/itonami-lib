@@ -1,0 +1,47 @@
+{
+  "name": "@itonami/osdk-react-template",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.17.1",
+  "engines": { "node": ">=22.18" },
+  "itonami": { "runtime": "restricted-wasm-v1" },
+  "scripts": {
+    "policy": "node scripts/check-policy.mts",
+    "osdk:compile": "maker -i ontology/ontology.mts -o ontology/ontology.json",
+    "osdk:sdk": "node scripts/generate-sdk.mts",
+    "generate": "pnpm run policy && pnpm run osdk:compile && pnpm run osdk:sdk",
+    "check": "pnpm run generate && tsc --noEmit",
+    "test": "pnpm run generate && vitest run",
+    "build": "pnpm run check && vite build",
+    "preview": "vite preview",
+    "tauri:stage": "node scripts/stage-tauri.mts"
+  },
+  "dependencies": {
+    "@osdk/api": "2.96.0",
+    "@osdk/client": "2.96.0",
+    "@osdk/foundry.admin": "2.90.0",
+    "@osdk/foundry.core": "2.90.0",
+    "@osdk/react": "2.96.0",
+    "@osdk/react-components": "0.74.0",
+    "classnames": "2.5.1",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "@osdk/generator": "2.96.0",
+    "@osdk/generator-converters.ontologyir": "2.96.0",
+    "@osdk/maker": "0.95.0",
+    "@tauri-apps/cli": "3.0.0-alpha.6",
+    "@testing-library/jest-dom": "6.9.1",
+    "@testing-library/react": "^16.3.0",
+    "@types/node": "^24.0.0",
+    "@types/react": "^18.3.20",
+    "@types/react-dom": "^18.3.6",
+    "@vitejs/plugin-react": "^4.4.1",
+    "jsdom": "^26.1.0",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.6",
+    "vitest": "^3.1.1"
+  }
+}

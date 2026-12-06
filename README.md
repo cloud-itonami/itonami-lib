@@ -13,6 +13,7 @@ and guest, the Android steps and the checks) lives here, once.
 | `crates/itonami-series-build` | the whole `build.rs`: app id from `tauri.conf.json`, the 16 KB page link arg on Android, Tauri's build step |
 | `.github/workflows/app.yml` | reusable workflow (`pnpm install --frozen-lockfile && pnpm test` in `app/`) that series repositories call |
 | `.github/workflows/app-host.yml` | reusable workflow: `cargo check --locked` of the Tauri host in `app/src-tauri` |
+| [`templates/osdk-react/`](templates/osdk-react/) | offline React and OSDK starter for the restricted runtime and shared Tauri shell |
 | `scripts/bump-series.ts` | opens one PR per series repository to move it to a new lib commit |
 
 ## How a series repository uses it

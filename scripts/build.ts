@@ -153,7 +153,12 @@ const cspHash = (text) => `'sha256-${createHash("sha256").update(text, "utf8").d
 export function cspFor(profile, lib = LIB) {
   if (profile === "trusted-page-v1") return CSP;
   if (profile !== "restricted-wasm-v1") throw new Error(`unknown profile ${JSON.stringify(profile)}`);
-  return policy(`'self' ${cspHash(guestPreamble(lib))} ${cspHash(guestScript(lib))}`, `'self' ${cspHash(guestStyle(lib))}`);
+  return restrictedGuestCsp(guestScript(lib), guestStyle(lib), lib);
+}
+
+/** Same restricted host policy for a self-contained, classic-script guest. */
+export function restrictedGuestCsp(script, style, lib = LIB) {
+  return policy(`'self' ${cspHash(guestPreamble(lib))} ${cspHash(script)}`, `'self' ${cspHash(style)}`);
 }
 
 const escapeHtml = (text) => text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
