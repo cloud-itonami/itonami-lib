@@ -40,7 +40,7 @@ const source = "cloud-itonami-isco-9999-osdkreactfixture";
 writeFileSync(join(root, "blueprint.edn"), '[{:itonami.blueprint/id "' + source
   + '" :itonami.blueprint/name "Itonami Review Fixture" :itonami.blueprint/isco-08 "9999"'
   + ' :itonami.blueprint/license "AGPL-3.0-or-later"}]\n');
-const { init } = await import(join(libRoot, "scripts/init.mjs"));
+const { init } = await import(join(libRoot, "scripts/init.ts"));
 const { app } = await init(root, { repo: source, libPath: libRoot, icons: false });
 
 const tauri = join(app, "src-tauri");

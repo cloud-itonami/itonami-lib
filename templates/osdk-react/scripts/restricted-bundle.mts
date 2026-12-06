@@ -35,7 +35,7 @@ export function checkBundle(script: string, style: string, moduleIds: string[]) 
 export async function restrictedBundle(script: string, style: string, moduleIds: string[]) {
   checkTemplate();
   const bytes = checkBundle(script, style, moduleIds);
-  const library = await import(join(libRoot, "scripts/build.mjs"));
+  const library = await import(join(libRoot, "scripts/build.ts"));
   const state = library.sourceState(libRoot);
   const revision = state.source_commit;
   if (!/^[0-9a-f]{40}$/.test(revision ?? "")) throw new Error("Build requires a full source revision");
