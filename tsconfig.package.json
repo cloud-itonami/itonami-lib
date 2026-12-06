@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noCheck": true,
+    "declaration": false
+  },
+  "include": ["bin/*.ts", "scripts/*.ts", "test/app/*.ts"],
+  "exclude": ["scripts/generate-sdk.ts", "scripts/bump-series.ts"]
+}

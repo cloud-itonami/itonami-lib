@@ -3,7 +3,7 @@
 #   jobs:
 #     test:
 #       uses: cloud-itonami/itonami-lib/.github/workflows/app.yml@<sha>
-# It checks out the calling repository and runs `npm ci && npm test` in app/,
+# It checks out the calling repository and runs `pnpm install --frozen-lockfile && pnpm test` in app/,
 # which builds the app and runs this lib's checks of that repository.
 name: series-app
 on:
@@ -15,9 +15,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 10.17.1 }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: npm ci
+      - run: pnpm install --frozen-lockfile
         working-directory: app
-      - run: npm test
+      - run: pnpm test
         working-directory: app

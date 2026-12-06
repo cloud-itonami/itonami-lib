@@ -1,0 +1,6 @@
+/dist/
+/node_modules/
+/ontology/ontology.json
+/ontology/sdk/
+/.sdk-new-*/
+/.sdk-previous-*/

@@ -1,5 +1,5 @@
 # Existing classification-series apps that may still build with trusted-page-v1 (KOTOBA-159).
-# One itonami.source per line. Accepted through 2027-03-31 (UTC); from 2027-04-01 build.mjs refuses
+# One itonami.source per line. Accepted through 2027-03-31 (UTC); from 2027-04-01 build.ts refuses
 # trusted-page-v1 for every repository. New repositories are not added here: they use restricted-wasm-v1.
 # Generated from the 2026-11-22 localStorage audit: all 813 store only the selected tab id (group 3).
 # No repository stores typed input or personal records, so none is in the 2027-01-31 group.

@@ -19,10 +19,12 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 10.17.1 }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: rustup update stable && rustup default stable && rustc --version
-      - run: npm ci && npm run build
+      - run: pnpm install --frozen-lockfile && pnpm run build
         working-directory: app
       - run: cargo check --locked
         working-directory: app/src-tauri

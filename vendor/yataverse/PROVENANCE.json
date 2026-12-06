@@ -1,0 +1,12 @@
+{
+  "repo": "network-awai/app-itonami-yataverse",
+  "commit": "c171fd9294ff1313bfbc5d25f41bb821a011c9fb",
+  "note": "Byte-identical copies, as the yataverse README asks dapps to pin (Android and dapp SDK). Refresh by copying the files at a new commit and updating this record.",
+  "files": {
+    "src/bounded-response.mts": "ea0937fa99f8d8efe0f6ca1c047c876126df78ea04b03c28cfc03d68cdfa733b",
+    "src/car.mts": "6cab2f87041058d6f0b8446ac36695ab4dcd2f46549ae98e31c910a2c4eac082",
+    "src/cid.mts": "0c912542552f4fc38635541c33ce123680c401f0140a6674838dd1acfe2197cb",
+    "src/dag-cbor.mts": "e67a220634a8aff389a81ae3024f71c1dfcaa84ecf2a9575a9f675bc974eb54d",
+    "src/drive-packs.mts": "21ad7d610282b16e56e251aa1dc141d95d86f53b5fdf54d43b2132747043f6aa"
+  }
+}
