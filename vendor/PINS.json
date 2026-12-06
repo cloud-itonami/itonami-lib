@@ -6,10 +6,10 @@
     "kotoba-client-consent.css": "eb1caab0619c5ca4428df637ae140bc3774582fa3f0b95a44bbd39b27b6b9086"
   },
   "restricted-wasm-v1": {
-    "source": "kotoba-lang/kotoba lib/kotoba.wasmWebcomponent/src (PR #1372, KOTOBA-968, KOTOBA-159 runtime PR 1)",
-    "revision": "715b8e5f5caadbc9aee9c04c1b2471006ffcf666",
+    "source": "kotoba-lang/kotoba lib/kotoba.wasmWebcomponent/src (KOTOBA-159)",
+    "revision": "42a3d723088152b075d580da710b6db6a05d4b0c",
     "files": {
-      "restricted-wasm-v1/kotoba-client-runtime.js": "3e2bc61e8ce544d4cc12fbf7f893be4f7f0367be00e2e3d4ebdee5c3bb410367",
+      "restricted-wasm-v1/kotoba-client-runtime.js": "76bc0d8358ebcc62c3bf530c5958e9b9040184dd3b9c358b5cf38a0f4b17182c",
       "restricted-wasm-v1/kotoba-client-consent.css": "c76ed61a1a59cc1d84f9ec19afd9f49562df6c28a4c6078ccfb7dec8f34240bb"
     }
   }

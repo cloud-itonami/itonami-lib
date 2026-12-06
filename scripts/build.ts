@@ -9,28 +9,29 @@
 // same commit in every repository that pins it. The app directory is the
 // repository's own app/ (package.json, src-tauri/tauri.conf.json); dist/ is
 // written there and blueprint.edn is read from its parent.
-import { mkdir, copyFile, readFile, writeFile, rm } from "node:fs/promises";
+import { mkdir, lstat, readFile, writeFile, rm } from "node:fs/promises";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { resolve, join } from "node:path";
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { readAll } from "./edn.ts";
 import { readBlueprint, deriveIdentity } from "./identity.ts";
 import { checkLicense } from "./license.ts";
 import { extractConsole } from "./console.ts";
 
 export const TAURI = "3.0.0-alpha.6";
-// The page talks to nothing but the Tauri IPC bridge. There is no external
-// operation, so no other origin appears here.
-const policy = (script, style) => `default-src 'none'; script-src ${script}; style-src ${style}; img-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'`;
-/** The trusted-page-v1 policy: same-document app, no inline script or style. */
+const TAURI_CONNECT = "connect-src ipc: http://ipc.localhost";
+const policy = (script, style) => `default-src 'none'; script-src ${script}; style-src ${style}; img-src 'self' data:; ${TAURI_CONNECT}; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'`;
+/** The existing trusted-page-v1 Tauri shell policy. */
 export const CSP = policy("'self'", "'self'");
 
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 /** The root of this package (src/, vendor/, scripts/). */
 const packageRoot = new URL("../", import.meta.url);
 export const LIB = fileURLToPath(existsSync(new URL("package.json", packageRoot)) ? packageRoot : new URL("../", packageRoot));
+const RESTRICTED_RUNTIME = "vendor/restricted-wasm-v1/kotoba-client-runtime.js";
 
 /**
  * Client runtime profiles (kotoba.app.client-runtime.v1, KOTOBA-159, owner
@@ -67,6 +68,111 @@ export function checkHostLocal(descriptor) {
   }
 }
 
+/** Validate a JSON descriptor and derive the exact browser connect-src directive. */
+export async function validateClientRuntime(descriptor, requestedCapabilities = [], additionalSources = [], appOrigins, lib = LIB) {
+  const runtime = structuredClone(descriptor);
+  const pins = JSON.parse(await readFile(resolve(lib, "vendor/PINS.json"), "utf8"));
+  const bytes = await readFile(resolve(lib, RESTRICTED_RUNTIME));
+  if (sha(bytes) !== pins["restricted-wasm-v1"]?.files?.[RESTRICTED_RUNTIME.slice("vendor/".length)]) {
+    throw new Error(`canonical runtime pin drift: ${RESTRICTED_RUNTIME}`);
+  }
+  // Import the exact bytes that passed the digest check.
+  const { clientRuntimeProblems, clientRuntimeConnectSrc } = await import(`data:text/javascript;base64,${bytes.toString("base64")}`);
+  const problems = clientRuntimeProblems(runtime, requestedCapabilities, appOrigins);
+  if (problems.length) throw new TypeError(`invalid client runtime descriptor: ${JSON.stringify(problems)}`);
+  checkHostLocal(runtime);
+  const connect = clientRuntimeConnectSrc(runtime, requestedCapabilities, additionalSources, appOrigins);
+  if (connect.includes("*")) throw new Error("wildcard connect-src entries are forbidden");
+  return connect;
+}
+
+export function seriesDescriptor(identity, profile) {
+  return {
+    schema: "kotoba.app.client-runtime.v1", target: "browser", profile, entry: "index.html",
+    "local-state": { adapter: profile === "restricted-wasm-v1" ? "memory" : "localstorage", schema: identity.stateSchema, version: 1 },
+    workers: [], operations: [],
+  };
+}
+
+async function runtimeJson(app, name, sources) {
+  const file = join(app, name);
+  const entry = await lstat(file).catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+    return null;
+  });
+  if (entry === null) return undefined;
+  if (!entry.isFile()) throw new Error(`${name} must be a regular source file`);
+  const bytes = await readFile(file);
+  if (sources) sources[`app/${name}`] = sha(bytes);
+  try {
+    return JSON.parse(bytes.toString("utf8"));
+  } catch (error) {
+    throw new Error(`invalid ${name}`, { cause: error });
+  }
+}
+
+function httpsUrl(value) {
+  if (typeof value !== "string" || value.length > 512 || !URL.canParse(value)) return false;
+  const url = new URL(value);
+  return url.protocol === "https:" && !url.username && !url.password && url.href === value;
+}
+
+function disclosureApp(disclosures, title, required) {
+  if (disclosures === undefined) {
+    if (required) throw new Error("disclosures.json is required when operations are declared");
+    return null;
+  }
+  const keys = ["schema", "provider", "country", "privacyPolicyUrl", "foreignInfoUrl"];
+  const words = (value, max) => typeof value === "string" && value.length <= max && value.trim() === value
+    && value.length > 0 && !/\b(?:TODO|TBD|PENDING)\b|[\p{Cc}\p{Cf}\u2028\u2029]/iu.test(value);
+  if (!disclosures || typeof disclosures !== "object" || Array.isArray(disclosures)
+      || Object.keys(disclosures).some((key) => !keys.includes(key))
+      || disclosures.schema !== "awai.app.privacy-disclosure.v1"
+      || !words(disclosures.provider, 120) || !words(title, 80)
+      || !/^[A-Z]{2}$/.test(disclosures.country) || typeof disclosures.country !== "string"
+      || (disclosures.provider.toLowerCase() === "awai network llc" && disclosures.country !== "US")
+      || !httpsUrl(disclosures.privacyPolicyUrl)
+      || ((disclosures.country !== "JP" || Object.hasOwn(disclosures, "foreignInfoUrl")) && !httpsUrl(disclosures.foreignInfoUrl))
+      || /\b(?:TODO|TBD|PENDING)\b/i.test(JSON.stringify(disclosures))) {
+    throw new Error("invalid disclosures.json");
+  }
+  return { name: title, provider: disclosures.provider, "privacy-policy": disclosures.privacyPolicyUrl };
+}
+
+/** Resolve the series build inputs before emitting artifacts or stamping CSP. */
+export async function readRuntimeConfig(app, identity, profile, settings, sources, lib = LIB) {
+  const fallback = seriesDescriptor(identity, profile);
+  const input = await runtimeJson(app, "app-descriptor.json", sources);
+  const descriptor = input === undefined ? fallback : input;
+  const { requestedCapabilities = [], appOrigins = [] } = settings;
+  if (!Array.isArray(requestedCapabilities) || !requestedCapabilities.every((value) => typeof value === "string")
+      || !Array.isArray(appOrigins) || !appOrigins.every((value) => typeof value === "string"
+        && URL.canParse(value) && new URL(value).origin === value)) {
+    throw new Error("invalid package.json itonami.requestedCapabilities or itonami.appOrigins");
+  }
+  const connect = await validateClientRuntime(descriptor, requestedCapabilities, [], ["tauri://localhost", "https://tauri.localhost", "http://tauri.localhost", ...appOrigins], lib);
+  for (const key of ["profile", "entry", "local-state", "workers"]) {
+    if (!isDeepStrictEqual(descriptor[key] ?? (key === "workers" ? [] : undefined), fallback[key])) {
+      throw new Error(`app-descriptor.json ${key} does not match the series app`);
+    }
+  }
+  const hasOperations = descriptor.operations.length > 0;
+  if (hasOperations && (profile !== "restricted-wasm-v1" || appOrigins.length === 0)) {
+    throw new Error("operation declarations require restricted-wasm-v1 and package.json itonami.appOrigins");
+  }
+  const disclosures = await runtimeJson(app, "disclosures.json", sources);
+  const appMetadata = disclosureApp(disclosures, identity.title, hasOperations);
+  return { descriptor, disclosures, appMetadata, requestedCapabilities, connect };
+}
+
+// Keep the existing native IPC sources in the shell configuration. The HTML
+// document uses the canonical browser directive without native exceptions.
+export function tauriCspFor(profile, lib, connect) {
+  const csp = cspFor(profile, lib);
+  if (connect === "connect-src 'none'") return csp;
+  return csp.replace(TAURI_CONNECT, connect + TAURI_CONNECT.slice("connect-src".length));
+}
+
 /** The itonami.source of every existing series app (the 2026-11-22 list). */
 export function existingApps(lib = LIB) {
   return readFileSync(resolve(lib, TRUSTED_PAGE_V1_LIST), "utf8").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
@@ -89,7 +195,6 @@ export function checkProfile(profile, source, now = new Date(), lib = LIB) {
   }
 }
 
-const RESTRICTED_RUNTIME = "vendor/restricted-wasm-v1/kotoba-client-runtime.js";
 const VIEW_IMPORT = /^import \{[^}]*\} from "\.\/view\.js";\n/m;
 
 /**
@@ -165,10 +270,26 @@ const escapeHtml = (text) => text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<"
 
 /** Fill {{NAME}} placeholders in one pass; a placeholder without a value stops the build. */
 function fill(template, what, values) {
-  return template.replace(/\{\{([A-Z]+)\}\}/g, (_, key) => {
+  const remaining = new Set(Object.keys(values));
+  const result = template.replace(/\{\{([A-Z0-9_]+)\}\}/g, (_, key) => {
     if (!Object.hasOwn(values, key)) throw new Error(`${what} has an unfilled placeholder {{${key}}}`);
+    remaining.delete(key);
     return values[key];
   });
+  if (remaining.size) throw new Error(`${what} is missing required placeholders: ${[...remaining].join(", ")}`);
+  checkPlaceholders(result, what);
+  return result;
+}
+
+function checkPlaceholders(text, what) {
+  const token = text.match(/\{\{\s*[A-Z][A-Z0-9_]*\s*\}\}|@[A-Z0-9_]+@/);
+  if (token) throw new Error(`${what} has an unfilled placeholder ${token[0]}`);
+}
+
+function manifestJson(value, name) {
+  const json = JSON.stringify(value, null, 2) + "\n";
+  checkPlaceholders(json, name);
+  return json;
 }
 
 const COMMIT = /^[0-9a-f]{40}$/;
@@ -242,6 +363,8 @@ export async function build(appRoot = process.cwd(), env = process.env, { now = 
   const profile = profileOf(meta);
   checkProfile(profile, identity.source, now, lib);
   checkLicense(blueprint, { existing: isExisting(identity.source, lib) });
+  const { descriptor, disclosures, appMetadata, requestedCapabilities, connect } =
+    await readRuntimeConfig(appRoot, identity, profile, meta.itonami, sources, lib);
 
   // The stamped files must agree with the blueprint they were stamped from.
   const conf = JSON.parse(await readFile(resolve(appRoot, "src-tauri/tauri.conf.json"), "utf8"));
@@ -252,8 +375,8 @@ export async function build(appRoot = process.cwd(), env = process.env, { now = 
   expect("tauri.conf.json productName", conf.productName, identity.productName);
   expect("tauri.conf.json window title", conf.app?.windows?.[0]?.title, identity.title);
   expect("tauri.conf.json version", conf.version, meta.version);
-  const csp = cspFor(profile, lib);
-  expect("tauri.conf.json csp", conf.app?.security?.csp, csp);
+  expect("tauri.conf.json csp", conf.app?.security?.csp, tauriCspFor(profile, lib, connect));
+  const csp = cspFor(profile, lib).replace(TAURI_CONNECT, connect);
 
   const physicsText = await source("physics.edn");
   let physics = null;
@@ -266,28 +389,20 @@ export async function build(appRoot = process.cwd(), env = process.env, { now = 
   const operatorConsole = consoleText === null ? null : extractConsole(consoleText);
   if (consoleText !== null && operatorConsole === null) delete sources["docs/samples/operator-console.html"];
 
-  // trusted-page-v1 keeps the tab in localStorage. A restricted-wasm-v1 guest
-  // runs in an opaque origin, which has no localStorage, so its tab lives in memory.
   const restricted = profile === "restricted-wasm-v1";
-  const descriptor = {
-    schema: "kotoba.app.client-runtime.v1", target: "browser", profile, entry: "index.html",
-    "local-state": { adapter: restricted ? "memory" : "localstorage", schema: identity.stateSchema, version: 1 }, workers: [], operations: [],
-  };
-  checkHostLocal(descriptor);
   const data = { identity, version: meta.version, blueprint, physics, console: operatorConsole, sources, descriptor };
-
-  await rm(out, { recursive: true, force: true });
-  await mkdir(join(out, "vendor"), { recursive: true });
   const title = escapeHtml(identity.title);
-  let names;
+  const generated = {
+    "descriptor.json": manifestJson(descriptor, "descriptor.json"),
+  };
+  if (disclosures !== undefined) generated["disclosures.json"] = manifestJson(disclosures, "disclosures.json");
+  const assets = {};
   let guest = null;
   if (!restricted) {
-    const index = fill(await readFile(resolve(lib, "src/index.html"), "utf8"), "index.html", { CSP: csp, TITLE: title });
-    await writeFile(join(out, "index.html"), index);
-    for (const name of ["style.css", "app.js", "view.js"]) await copyFile(resolve(lib, "src", name), join(out, name));
-    await copyFile(resolve(lib, "vendor/kotoba-client-runtime.js"), join(out, "vendor/kotoba-client-runtime.js"));
-    await writeFile(join(out, "data.js"), `export default ${JSON.stringify(data, null, 1)};\n`);
-    names = ["index.html", "style.css", "app.js", "view.js", "data.js", "descriptor.json", "vendor/kotoba-client-runtime.js"];
+    generated["index.html"] = fill(await readFile(resolve(lib, "src/index.html"), "utf8"), "index.html", { CSP: csp, TITLE: title });
+    generated["data.js"] = `export default ${JSON.stringify(data, null, 1)};\n`;
+    for (const name of ["style.css", "app.js", "view.js"]) assets[name] = `src/${name}`;
+    assets["vendor/kotoba-client-runtime.js"] = "vendor/kotoba-client-runtime.js";
   } else {
     // The guest artifact is pinned to the commit it is built from.
     if (state.source_commit === null) throw new Error("restricted-wasm-v1 pins the guest to its source commit: build from a git checkout or set ITONAMI_SOURCE_COMMIT");
@@ -298,19 +413,35 @@ export async function build(appRoot = process.cwd(), env = process.env, { now = 
     const bytes = Buffer.from(html, "utf8");
     if (html.length > 8388608) throw new Error("the restricted guest exceeds the 8 MiB mount budget");
     guest = { revision: state.source_commit, sha256: sha(bytes), "max-bytes": bytes.length };
-    const index = fill(await readFile(resolve(lib, "src/host.html"), "utf8"), "host.html", { CSP: csp, TITLE: title });
-    await writeFile(join(out, "index.html"), index);
-    for (const name of ["host.css", "host.js", "view.js"]) await copyFile(resolve(lib, "src", name), join(out, name));
-    for (const name of ["kotoba-client-runtime.js", "kotoba-client-consent.css"]) await copyFile(resolve(lib, "vendor/restricted-wasm-v1", name), join(out, "vendor", name));
-    await writeFile(join(out, "host-data.js"), `export default ${JSON.stringify({ descriptor, artifact: guest, guest: html }, null, 1)};\n`);
-    names = ["index.html", "host.css", "host.js", "view.js", "host-data.js", "descriptor.json", "vendor/kotoba-client-runtime.js", "vendor/kotoba-client-consent.css"];
+    generated["index.html"] = fill(await readFile(resolve(lib, "src/host.html"), "utf8"), "host.html", { CSP: csp, TITLE: title });
+    generated["host-data.js"] = `export default ${JSON.stringify({ descriptor, requestedCapabilities, app: appMetadata, artifact: guest, guest: html }, null, 1)};\n`;
+    for (const name of ["host.css", "host.js", "view.js"]) assets[name] = `src/${name}`;
+    for (const name of ["kotoba-client-runtime.js", "kotoba-client-consent.css"]) {
+      assets[`vendor/${name}`] = `vendor/restricted-wasm-v1/${name}`;
+    }
   }
-  await writeFile(join(out, "descriptor.json"), JSON.stringify(descriptor, null, 2) + "\n");
 
   const files = {};
-  for (const name of names) files[name] = sha(await readFile(join(out, name)));
+  for (const [name, contents] of Object.entries(generated)) {
+    checkPlaceholders(contents, name);
+    files[name] = sha(contents);
+  }
+  const assetBytes = {};
+  for (const [name, path] of Object.entries(assets)) {
+    assetBytes[name] = await readFile(resolve(lib, path));
+    const digest = sha(assetBytes[name]);
+    if (path.startsWith("vendor/") && (pins.files[path.slice(7)] ?? pins["restricted-wasm-v1"]?.files[path.slice(7)]) !== digest) {
+      throw new Error(`canonical runtime pin drift: ${path}`);
+    }
+    files[name] = digest;
+  }
   const release = { schema: "awai.app.artifact.v1", id: identity.id, source: identity.source, version: meta.version, tauri: TAURI, profile, runtimePins: restricted ? pins["restricted-wasm-v1"] : { source: pins.source, revision: pins.revision, files: pins.files }, sources, files, ...(guest ? { guest } : {}), source_commit: state.source_commit, dirty: state.dirty };
-  await writeFile(join(out, "release.json"), JSON.stringify(release, null, 2) + "\n");
+  generated["release.json"] = manifestJson(release, "release.json");
+  await rm(out, { recursive: true, force: true });
+  await mkdir(join(out, "vendor"), { recursive: true });
+  for (const [name, contents] of Object.entries({ ...assetBytes, ...generated })) {
+    await writeFile(join(out, name), contents);
+  }
   return { identity, release, data };
 }
 

@@ -150,13 +150,32 @@ here after Legal has given them.
 
 - `restricted-wasm-v1` for every new app (`itonami-app init` writes it). The
   page is a trusted host with the canonical runtime from
-  `vendor/restricted-wasm-v1/` (kotoba #1372 at 715b8e5f, sha256 3e2bc61e…); the guest is verified against
+  `vendor/restricted-wasm-v1/` (see `vendor/PINS.json`); the guest is verified against
   the digest and source commit pinned at build time and mounted in an
   opaque-origin sandbox. The build needs the source commit (a git checkout, or
   `ITONAMI_SOURCE_COMMIT`).
 - `trusted-page-v1` only for the existing apps listed in
   `scripts/trusted-page-v1-existing.txt`, and only through 2027-03-31 (UTC).
   That list is also the one test of "existing".
+
+### Client runtime declarations
+
+`itonami-app init` writes `app/app-descriptor.json` for a new app. Keep it
+under source control. The build checks its profile, entry, state and workers
+against the series app and includes its hash in `release.json`. Older apps
+without a source descriptor continue to build with `operations: []`.
+
+Restricted descriptors with operations require `itonami.requestedCapabilities`
+and the app's served origins in `itonami.appOrigins` in `app/package.json`.
+They also require `app/disclosures.json` with schema
+`awai.app.privacy-disclosure.v1`, `provider`, `country` and
+`privacyPolicyUrl`. Supply `foreignInfoUrl` for providers outside Japan.
+The host passes the app name, provider and privacy policy to the canonical
+consent broker. The series viewer has no host-approved operations.
+
+Downstream builders can import `validateClientRuntime` from
+`@itonami/series-app/build`. It rejects invalid descriptors or undeclared
+or wildcard connect sources and returns the canonical `connect-src` directive.
 
 ## Forms in a restricted-wasm-v1 guest
 
