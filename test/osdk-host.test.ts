@@ -205,3 +205,44 @@ test("the host and pin layer use no Node built-ins, so they run in a WebView", a
     assert.deepEqual(nodeImports, file === "in-process-foundry.ts" ? ['import("node:fs/promises")'] : [], `${file} imports Node built-ins`);
   }
 });
+
+test("addOrModify actions create then modify, and list parameters are typed (cloud-itonami-app)", async () => {
+  // Fixture: app-itonami-cloud-itonami-app's compiled ontology (addOrModifyObjectRuleV2, stringList).
+  const appModel = await loadOntologyModel(
+    join(import.meta.dirname, "fixtures", "osdk-host", "cloud-itonami-app.ontology.json"),
+    { id: "itonami-cloud-itonami-app" },
+  );
+  const host = new InProcessFoundryHost({ model: appModel, keyBytes: randomBytes(32), storeId: "app-test" });
+  const client = createClient(VIRTUAL_ORIGIN, ontologyRidOf("itonami-cloud-itonami-app"), async () => "t", { logger: undefined } as never, host.fetchFn);
+  const putPolicy = (client as any)(action("put-approval-policy"));
+  const policy = {
+    objectToCreateOrModifyParameter: "policy-1", approvalPolicyId: "policy-1",
+    organization: "org-a", capability: "deploy", eligibleRoles: ["owner", "reviewer"], minimum: 2,
+  };
+
+  await putPolicy.applyAction(policy, { $returnEdits: true });
+  const created = await (client as any)(object("ApprovalPolicy")).fetchOne("policy-1");
+  assert.deepEqual([...created.eligibleRoles], ["owner", "reviewer"]);
+  assert.equal(created.minimum, 2);
+
+  await putPolicy.applyAction({ ...policy, eligibleRoles: ["owner"], minimum: 1 }, { $returnEdits: true });
+  const modified = await (client as any)(object("ApprovalPolicy")).fetchOne("policy-1");
+  assert.deepEqual([...modified.eligibleRoles], ["owner"]);
+  assert.equal(modified.capability, "deploy");
+
+  const notAList = await putPolicy.applyAction({ ...policy, eligibleRoles: "owner" }, { $validateOnly: true });
+  assert.equal(notAList.result, "INVALID");
+  assert.equal(notAList.parameters.eligibleRoles.result, "INVALID");
+  const mismatch = await putPolicy.applyAction({ ...policy, objectToCreateOrModifyParameter: "policy-2" }, { $validateOnly: true });
+  assert.equal(mismatch.result, "INVALID");
+
+  const withOwner = await (client as any)(object("ApprovalPolicy")).where({ eligibleRoles: { $contains: "owner" } }).fetchPage();
+  assert.equal(withOwner.data.length, 1);
+
+  // modifyObject still needs an existing object.
+  const missing = await (client as any)(action("complete-work-item")).applyAction(
+    { objectToModifyParameter: "no-such-item", status: "done" }, { $validateOnly: true });
+  assert.equal(missing.result, "INVALID");
+  const meta = await host.fetchFn(`${VIRTUAL_ORIGIN}/api/v2/ontologies/${ontologyRidOf("itonami-cloud-itonami-app")}/actionTypes/put-approval-policy`);
+  assert.deepEqual((await meta.json()).operations.map((o: any) => o.type), ["createObject", "modifyObject"]);
+});

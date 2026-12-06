@@ -148,9 +148,12 @@ export interface ParsedAction {
   displayName: string;
   description: string;
   parameterOrdering: string[];
-  parameters: Record<string, { dataType: Json; required: boolean; displayName: string; allowed?: string[] }>;
+  parameters: Record<
+    string,
+    { dataType: Json; required: boolean; displayName: string; allowed?: string[]; mayCreate?: boolean }
+  >;
   rules: Array<{
-    type: "addObject" | "modifyObject";
+    type: "addObject" | "modifyObject" | "addOrModifyObject";
     objectType: string;
     objectParameter?: string;
     propertyValues: Record<string, { type: "parameterId" | "staticValue"; parameterId?: string; value?: unknown }>;
@@ -175,6 +178,7 @@ function wireTypeFromIr(irType: Json): Json {
     const t = String(irType.objectReference.objectTypeId);
     return { type: "object", objectApiName: t, objectTypeApiName: t };
   }
+  if (kind === "stringList") return { type: "array", subType: { type: "string" } };
   if (kind === "array") {
     return { type: "array", subType: wireTypeFromIr(irType.array?.subtype ?? irType.array?.subType ?? { type: "string" }) };
   }
@@ -267,6 +271,7 @@ export function parseOntologyIr(rawText: string, meta: ModelMeta): ParsedModel {
       const labelled = paramVals[pName]?.defaultValidation?.validation?.allowedValues?.oneOf?.oneOf?.labelledValues;
       parameters[pName] = {
         ...(Array.isArray(labelled) ? { allowed: labelled.map((v: Json) => String(v?.value?.string ?? v?.value)) } : {}),
+        ...(pDef.type?.objectReference?.maybeCreateObjectOption ? { mayCreate: true } : {}),
         dataType: wireTypeFromIr(pDef.type),
         required: reqType === "required" || reqType === "notNull" || pDef.type?.type === "objectReference",
         displayName: pDef.displayMetadata?.displayName ?? pName,
@@ -284,8 +289,8 @@ export function parseOntologyIr(rawText: string, meta: ModelMeta): ParsedModel {
         }
         return { type: "addObject", objectType: body.objectTypeId, propertyValues };
       }
-      if (rule.type === "modifyObjectRule") {
-        const body = rule.modifyObjectRule;
+      if (rule.type === "modifyObjectRule" || rule.type === "addOrModifyObjectRuleV2") {
+        const body = rule[rule.type];
         const propertyValues: Record<string, { type: "parameterId" | "staticValue"; parameterId?: string; value?: unknown }> = {};
         for (const [k, v] of Object.entries<Json>(body.propertyValues ?? {})) {
           propertyValues[k] =
@@ -293,9 +298,12 @@ export function parseOntologyIr(rawText: string, meta: ModelMeta): ParsedModel {
               ? { type: "parameterId", parameterId: v.parameterId }
               : { type: "staticValue", value: extractStatic(v.staticValue) };
         }
+        const target = rule.type === "addOrModifyObjectRuleV2"
+          ? meta.parameters?.[body.objectToModify]?.type?.objectReference?.objectTypeId
+          : undefined;
         return {
-          type: "modifyObject",
-          objectType: meta.entities?.affectedObjectTypes?.[0] ?? "",
+          type: rule.type === "modifyObjectRule" ? "modifyObject" : "addOrModifyObject",
+          objectType: target ?? meta.entities?.affectedObjectTypes?.[0] ?? "",
           objectParameter: body.objectToModify,
           propertyValues,
         };
@@ -537,6 +545,7 @@ export class InProcessFoundryHost {
           case "isNull":
             return val === false ? actual !== undefined && actual !== null : actual === undefined || actual === null;
           case "contains":
+            if (Array.isArray(actual)) return actual.includes(val);
             return typeof actual === "string" && typeof val === "string" && actual.includes(val);
           case "startsWith":
             return typeof actual === "string" && typeof val === "string" && actual.toLowerCase().startsWith(val.toLowerCase());
@@ -646,10 +655,10 @@ export class InProcessFoundryHost {
         ]),
       ),
       rid: `ri.actions.yataverse.action-type.${this.model.id}.${action.apiName}`,
-      operations: action.rules.map((r) => ({
-        type: r.type === "addObject" ? "createObject" : "modifyObject",
-        objectTypeApiName: r.objectType,
-      })),
+      operations: action.rules.flatMap((r) =>
+        (r.type === "addOrModifyObject" ? ["createObject", "modifyObject"] : [r.type === "addObject" ? "createObject" : "modifyObject"])
+          .map((type) => ({ type, objectTypeApiName: r.objectType })),
+      ),
     };
   }
 
@@ -708,7 +717,8 @@ export class InProcessFoundryHost {
         }
       } else if (def.dataType.type === "object") {
         const pk = this.extractPk(String(def.dataType.objectTypeApiName), raw);
-        if (!pk || !this.readRow(String(def.dataType.objectTypeApiName), pk)) {
+        // addOrModify: a key that does not exist yet creates the object under that key.
+        if (!pk || (!def.mayCreate && !this.readRow(String(def.dataType.objectTypeApiName), pk))) {
           ok = false;
           constraints.push({ type: "objectNotFound" });
         } else {
@@ -729,6 +739,20 @@ export class InProcessFoundryHost {
           constraints.push({ type: "parameterType", expected: def.dataType.type });
         } else {
           values[name] = raw;
+        }
+      } else if (def.dataType.type === "array") {
+        const sub = String(def.dataType.subType?.type ?? "string");
+        const okItem = (v: unknown) =>
+          sub === "string" ? typeof v === "string"
+          : sub === "boolean" ? typeof v === "boolean"
+          : ["integer", "short", "byte", "long"].includes(sub) ? Number.isSafeInteger(v)
+          : ["double", "float", "decimal"].includes(sub) ? typeof v === "number" && Number.isFinite(v)
+          : false;
+        if (!Array.isArray(raw) || !raw.every(okItem)) {
+          ok = false;
+          constraints.push({ type: "parameterType", expected: `array<${sub}>` });
+        } else {
+          values[name] = [...raw];
         }
       } else if (def.dataType.type === "boolean") {
         if (typeof raw !== "boolean") {
@@ -782,7 +806,23 @@ export class InProcessFoundryHost {
           valid = false;
         } else {
           const existing = this.readRow(ot.apiName, pk);
-          if (!existing) {
+          const pkParam = values[ot.primaryKey];
+          if (!existing && rule.type === "addOrModifyObject" && pkParam !== undefined && pkParam !== pk) {
+            // maker also emits a primary-key parameter; it must name the same object.
+            valid = false;
+            parameters[ot.primaryKey] = {
+              result: "INVALID",
+              evaluatedConstraints: [{ type: "primaryKeyMismatch" }],
+              required: true,
+            };
+          } else if (!existing && rule.type === "addOrModifyObject") {
+            const row: Json = { [ot.primaryKey]: pk };
+            for (const [prop, src] of Object.entries(rule.propertyValues)) {
+              const val = src.type === "parameterId" ? values[src.parameterId!] : src.value;
+              if (val !== undefined) row[prop] = val;
+            }
+            planned.push({ type: "addObject", objectType: ot.apiName, pk, row });
+          } else if (!existing) {
             valid = false;
           } else {
             const nextRow: Json = { ...existing };

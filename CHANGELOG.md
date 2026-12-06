@@ -15,6 +15,8 @@ change lands).
   whole store into one encrypted DAG-CBOR block in a CARv1 and pins it with the Drive pack
   protocol (`awai.fs` upload/download, each-operation consent). `vendor/yataverse/` holds
   yataverse's codecs and pack client at c171fd92 (`PROVENANCE.json`) as the test reference.
+  Actions may use add, modify and add-or-modify rules (`addOrModifyObjectRuleV2`: an unknown key
+  creates the object under that key), and list parameters (`stringList`, arrays) are type-checked.
 
 release.json shape: unchanged.
 
