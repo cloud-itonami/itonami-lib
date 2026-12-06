@@ -17,6 +17,7 @@ import {
   createSnapshotPinner,
   encodeDagCbor,
   loadOntologyModel,
+  parseOntologyIr,
   parseCarV1Single,
   sealSnapshotPack,
   ontologyRidOf,
@@ -245,4 +246,99 @@ test("addOrModify actions create then modify, and list parameters are typed (clo
   assert.equal(missing.result, "INVALID");
   const meta = await host.fetchFn(`${VIRTUAL_ORIGIN}/api/v2/ontologies/${ontologyRidOf("itonami-cloud-itonami-app")}/actionTypes/put-approval-policy`);
   assert.deepEqual((await meta.json()).operations.map((o: any) => o.type), ["createObject", "modifyObject"]);
+});
+
+// A small hand-written maker IR: an integer primary key, an integer oneOf, and a modify rule whose
+// object parameter is not the first affected type.
+const p = (type: string, extra: object = {}) => ({ type: { type, [type]: {} }, displayMetadata: { displayName: "x" }, ...extra });
+const req = (required: boolean, allowedValues?: object) => ({
+  defaultValidation: { validation: { required: { type: required ? "required" : "notRequired" }, ...(allowedValues ? { allowedValues } : {}) } },
+});
+const syntheticIr = JSON.stringify({
+  ontology: {
+    objectTypes: {
+      Customer: { objectType: { primaryKeys: ["customerId"], propertyTypes: { customerId: p("string"), note: p("string") } } },
+      Order: { objectType: { primaryKeys: ["orderNo"], propertyTypes: { orderNo: p("integer"), priority: p("integer"), note: p("string") } } },
+    },
+    actionTypes: {
+      "create-order": { actionType: {
+        metadata: { parameters: { orderNo: p("integer"), priority: p("integer") }, entities: { affectedObjectTypes: ["Order"] } },
+        actionTypeLogic: {
+          validation: { parameterValidations: {
+            orderNo: req(true),
+            priority: req(true, { type: "oneOf", oneOf: { type: "oneOf", oneOf: { labelledValues: [1, 2, 3].map((n) => ({ label: String(n), value: { type: "integer", integer: n } })) } } }),
+          } },
+          logic: { rules: [{ type: "addObjectRule", addObjectRule: { objectTypeId: "Order", propertyValues: {
+            orderNo: { type: "parameterId", parameterId: "orderNo" }, priority: { type: "parameterId", parameterId: "priority" } } } }] },
+        } } },
+      "create-customer": { actionType: {
+        metadata: { parameters: { customerId: p("string") }, entities: { affectedObjectTypes: ["Customer"] } },
+        actionTypeLogic: { validation: { parameterValidations: { customerId: req(true) } },
+          logic: { rules: [{ type: "addObjectRule", addObjectRule: { objectTypeId: "Customer", propertyValues: { customerId: { type: "parameterId", parameterId: "customerId" } } } }] } } } },
+      "annotate-order": { actionType: {
+        metadata: {
+          parameters: { order: { type: { type: "objectReference", objectReference: { objectTypeId: "Order" } }, displayMetadata: { displayName: "o" } }, note: p("string") },
+          entities: { affectedObjectTypes: ["Customer", "Order"] },
+        },
+        actionTypeLogic: { validation: { parameterValidations: { order: req(true), note: req(true) } },
+          logic: { rules: [{ type: "modifyObjectRule", modifyObjectRule: { objectToModify: "order", propertyValues: { note: { type: "parameterId", parameterId: "note" } } } }] } } } },
+    },
+  },
+});
+
+function syntheticHost(keyBytes = randomBytes(32)) {
+  const host = new InProcessFoundryHost({ model: parseOntologyIr(syntheticIr, { id: "synthetic" }), keyBytes, storeId: "s" });
+  const client = createClient(VIRTUAL_ORIGIN, ontologyRidOf("synthetic"), async () => "t", { logger: undefined } as never, host.fetchFn);
+  return { host, client, keyBytes };
+}
+
+test("integer keys, integer oneOf and a modify rule's own target type", async () => {
+  const { client } = syntheticHost();
+  await (client as any)(action("create-order")).applyAction({ orderNo: 42, priority: 2 }, { $returnEdits: true });
+  const order = await (client as any)(object("Order")).fetchOne(42);
+  assert.equal(order.orderNo, 42);
+  const bad = await (client as any)(action("create-order")).applyAction({ orderNo: 43, priority: 99 }, { $validateOnly: true });
+  assert.equal(bad.parameters.priority.result, "INVALID");
+
+  await (client as any)(action("create-customer")).applyAction({ customerId: "42" }, { $returnEdits: true });
+  await (client as any)(action("annotate-order")).applyAction({ order: 42, note: "rush" }, { $returnEdits: true });
+  assert.equal((await (client as any)(object("Order")).fetchOne(42)).note, "rush");
+  assert.equal((await (client as any)(object("Customer")).fetchOne("42")).note, undefined, "the Customer with the same key is untouched");
+});
+
+test("concurrent applies cannot both create one key, and restore never goes behind local commits", async () => {
+  const keyBytes = randomBytes(32);
+  const { host, client } = hostAndClient(keyBytes, "race");
+  const apply = (runId: string) => (client as any)(action("record-crawl-run")).applyAction({ ...run, runId }, { $returnEdits: true });
+  const results = await Promise.allSettled([apply("same"), apply("same")]);
+  assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+  assert.equal(host.getCommitState().commitSeq, 1);
+
+  const older = host.exportEncryptedSnapshot();
+  await apply("later-1");
+  await apply("later-2");
+  await assert.rejects(host.restoreEncryptedSnapshot(older, keyBytes, 0), (e: unknown) => e instanceof InProcessFoundryError && e.code === "ROLLBACK_DETECTED");
+  assert.equal(host.getCommitState().commitSeq, 3);
+  assert.equal(host.getCommitState().trustedAnchorSeq >= 1, true);
+  for (let i = 0; i < 5; i += 1) await (client as any)(action("record-crawl-run")).applyAction({ ...run, runId: `n-${i}` }, { $returnEdits: true });
+  const snap = host.exportEncryptedSnapshot();
+  assert.equal(snap.usedNonces.length, Object.keys(snap.entries).length, "only live entries' nonces are kept");
+});
+
+test("keys with dots round-trip through the RID, and bad paths and receipts are Foundry errors", async () => {
+  const { host, client } = hostAndClient(randomBytes(32), "dots");
+  await (client as any)(action("record-crawl-run")).applyAction({ ...run, runId: "v1.2.3" }, { $returnEdits: true });
+  const fetched = await (client as any)(object("CrawlRun")).fetchOne("v1.2.3");
+  assert.equal(fetched.$primaryKey ?? fetched.runId, "v1.2.3");
+  const rid = (await (await host.fetchFn(`${VIRTUAL_ORIGIN}/api/v2/ontologies/${ontologyRidOf("itonami-kumade")}/objects/CrawlRun/v1.2.3`)).json()).__rid;
+  assert.equal((host as any).extractPk("CrawlRun", rid), "v1.2.3");
+  const bad = await host.fetchFn(`${VIRTUAL_ORIGIN}/api/v2/ontologies/${ontologyRidOf("itonami-kumade")}/objects/CrawlRun/100%E0%A4%A`);
+  assert.equal(bad.status, 400);
+  const wrongString = await (client as any)(action("record-crawl-run")).applyAction({ ...run, runId: "s", seedUrl: 7 }, { $validateOnly: true });
+  assert.equal(wrongString.parameters.seedUrl.result, "INVALID");
+
+  const notJson: Broker = { async invoke() { return new Response("not json"); } };
+  await assert.rejects(createPackClient({ broker: notJson }).publish(new Uint8Array([1])), (e: unknown) => e instanceof InProcessFoundryError && e.code === "RECEIPT_MISMATCH");
+  const huge: Broker = { async invoke() { return new Response(new ReadableStream({ pull(c) { c.enqueue(new Uint8Array(1 << 20)); } })); } };
+  await assert.rejects(createPackClient({ broker: huge }).download("a".repeat(64)), (e: unknown) => e instanceof InProcessFoundryError && e.code === "RESPONSE_LIMIT");
 });

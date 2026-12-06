@@ -270,7 +270,7 @@ export function parseOntologyIr(rawText: string, meta: ModelMeta): ParsedModel {
       const reqType = paramVals[pName]?.defaultValidation?.validation?.required?.type;
       const labelled = paramVals[pName]?.defaultValidation?.validation?.allowedValues?.oneOf?.oneOf?.labelledValues;
       parameters[pName] = {
-        ...(Array.isArray(labelled) ? { allowed: labelled.map((v: Json) => String(v?.value?.string ?? v?.value)) } : {}),
+        ...(Array.isArray(labelled) ? { allowed: labelled.map((v: Json) => String(v?.value && typeof v.value === "object" ? v.value[v.value.type] : v?.value)) } : {}),
         ...(pDef.type?.objectReference?.maybeCreateObjectOption ? { mayCreate: true } : {}),
         dataType: wireTypeFromIr(pDef.type),
         required: reqType === "required" || reqType === "notNull" || pDef.type?.type === "objectReference",
@@ -298,9 +298,8 @@ export function parseOntologyIr(rawText: string, meta: ModelMeta): ParsedModel {
               ? { type: "parameterId", parameterId: v.parameterId }
               : { type: "staticValue", value: extractStatic(v.staticValue) };
         }
-        const target = rule.type === "addOrModifyObjectRuleV2"
-          ? meta.parameters?.[body.objectToModify]?.type?.objectReference?.objectTypeId
-          : undefined;
+        // The rule edits the object its parameter refers to, not the first affected type.
+        const target = meta.parameters?.[body.objectToModify]?.type?.objectReference?.objectTypeId;
         return {
           type: rule.type === "modifyObjectRule" ? "modifyObject" : "addOrModifyObject",
           objectType: target ?? meta.entities?.affectedObjectTypes?.[0] ?? "",
@@ -384,6 +383,15 @@ export class InProcessFoundryHost {
     return { commitSeq: this.commitSeq, headCid: this.headCid, trustedAnchorSeq: this.trustedAnchorSeq, entryCount: this.entries.size };
   }
 
+  private tail: Promise<unknown> = Promise.resolve();
+
+  /** Actions and restores run one at a time: their checks and their commit must see the same state. */
+  private exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.tail.then(fn, fn);
+    this.tail = run.catch(() => undefined);
+    return run;
+  }
+
   private slotKey(objectType: string, pk: string): string {
     return `${objectType}::${pk}`;
   }
@@ -457,13 +465,20 @@ export class InProcessFoundryHost {
       commitSeq: this.commitSeq,
       headCid: this.headCid,
       lastNonceCounter: this.nonceCounter,
-      usedNonces: [...this.usedNonces],
+      // Only live entries' nonces: the counter already makes every nonce unique, and a full history grows without bound.
+      usedNonces: [...this.entries.values()].map((e) => e.envelope.nonceHex),
       entries: Object.fromEntries(this.entries.entries()),
     };
   }
 
   /** Verify and load a snapshot; nothing changes unless every entry opens. */
-  async restoreEncryptedSnapshot(snapshot: EncryptedSnapshot, keyBytes: Uint8Array, trustedAnchorSeq = this.trustedAnchorSeq): Promise<void> {
+  async restoreEncryptedSnapshot(snapshot: EncryptedSnapshot, keyBytes: Uint8Array, trustedAnchorSeq?: number): Promise<void> {
+    return this.exclusive(() => this.restoreUnlocked(snapshot, keyBytes, trustedAnchorSeq));
+  }
+
+  private async restoreUnlocked(snapshot: EncryptedSnapshot, keyBytes: Uint8Array, callerAnchor?: number): Promise<void> {
+    // Never older than what this host has committed or trusted, whatever the caller passes.
+    const trustedAnchorSeq = Math.max(this.trustedAnchorSeq, this.commitSeq, callerAnchor ?? 0);
     if (keyBytes.length !== 32 || !equalBytes(keyBytes, this.keyBytes)) {
       throw new InProcessFoundryError("KEY_MISSING_OR_MISMATCH", "Cannot restore encrypted snapshot with missing or wrong key", 403);
     }
@@ -490,7 +505,7 @@ export class InProcessFoundryHost {
     this.commitSeq = snapshot.commitSeq;
     this.headCid = snapshot.headCid;
     this.nonceCounter = Math.max(this.nonceCounter, snapshot.lastNonceCounter);
-    for (const n of snapshot.usedNonces) this.usedNonces.add(n);
+    this.usedNonces = new Set([...nextEntries.values()].map((e) => e.envelope.nonceHex));
     this.trustedAnchorSeq = Math.max(trustedAnchorSeq, snapshot.commitSeq);
   }
 
@@ -594,7 +609,7 @@ export class InProcessFoundryHost {
       __primaryKey: pk,
       [ot.primaryKey]: pk,
     };
-    if (!excludeRid) out.__rid = `ri.ontology.yataverse.object.${this.model.id}.${typeName}.${encodeURIComponent(JSON.stringify(pk))}`;
+    if (!excludeRid) out.__rid = `ri.ontology.yataverse.object.${this.model.id}.${typeName}.${encodeURIComponent(JSON.stringify(pk)).replace(/\./g, "%2E")}`;
     if (row[ot.titleProperty] !== undefined) out.__title = String(row[ot.titleProperty]);
     for (const key of keys) {
       if (row[key] !== undefined) out[key] = row[key];
@@ -669,6 +684,7 @@ export class InProcessFoundryHost {
   }
 
   private extractPk(objectType: string, value: unknown): string | undefined {
+    if (typeof value === "number" && Number.isSafeInteger(value)) return String(value);
     if (typeof value === "string") {
       if (value.startsWith("ri.ontology.")) {
         const dot = value.lastIndexOf(".");
@@ -761,12 +777,21 @@ export class InProcessFoundryHost {
         } else {
           values[name] = raw;
         }
-      } else if (def.allowed && !def.allowed.includes(String(raw))) {
-        // A closed oneOf list is enforced, as yataverse's loopback server does.
-        ok = false;
-        constraints.push({ type: "oneOf", allowed: def.allowed });
+      } else if (["string", "timestamp", "date"].includes(def.dataType.type)) {
+        if (typeof raw !== "string") {
+          ok = false;
+          constraints.push({ type: "parameterType", expected: def.dataType.type });
+        } else {
+          values[name] = raw;
+        }
       } else {
         values[name] = String(raw);
+      }
+      // A closed oneOf list is enforced after conversion, for every scalar type, as yataverse's loopback server does.
+      if (ok && def.allowed && values[name] !== undefined && def.dataType.type !== "object" && !Array.isArray(values[name]) && !def.allowed.includes(String(values[name]))) {
+        ok = false;
+        delete values[name];
+        constraints.push({ type: "oneOf", allowed: def.allowed });
       }
       if (!ok) valid = false;
       parameters[name] = { result: ok ? "VALID" : "INVALID", evaluatedConstraints: constraints, required: def.required };
@@ -782,7 +807,9 @@ export class InProcessFoundryHost {
           const val = src.type === "parameterId" ? values[src.parameterId!] : src.value;
           if (val !== undefined) row[prop] = val;
         }
-        const pk = row[ot.primaryKey];
+        const pkRaw = row[ot.primaryKey];
+        // String or integer keys; the slot uses the key's string form, the row keeps the typed value.
+        const pk = typeof pkRaw === "number" && Number.isSafeInteger(pkRaw) ? String(pkRaw) : pkRaw;
         if (typeof pk !== "string" || pk.length === 0) {
           valid = false;
           parameters[ot.primaryKey] = {
@@ -807,7 +834,7 @@ export class InProcessFoundryHost {
         } else {
           const existing = this.readRow(ot.apiName, pk);
           const pkParam = values[ot.primaryKey];
-          if (!existing && rule.type === "addOrModifyObject" && pkParam !== undefined && pkParam !== pk) {
+          if (!existing && rule.type === "addOrModifyObject" && pkParam !== undefined && String(pkParam) !== pk) {
             // maker also emits a primary-key parameter; it must name the same object.
             valid = false;
             parameters[ot.primaryKey] = {
@@ -816,7 +843,12 @@ export class InProcessFoundryHost {
               required: true,
             };
           } else if (!existing && rule.type === "addOrModifyObject") {
-            const row: Json = { [ot.primaryKey]: pk };
+            const integerKey = ["integer", "short", "byte", "long"].includes(ot.properties[ot.primaryKey]?.dataType?.type);
+            if (integerKey && !/^-?\d+$/.test(pk)) {
+              valid = false;
+              continue;
+            }
+            const row: Json = { [ot.primaryKey]: integerKey ? Number(pk) : pk };
             for (const [prop, src] of Object.entries(rule.propertyValues)) {
               const val = src.type === "parameterId" ? values[src.parameterId!] : src.value;
               if (val !== undefined) row[prop] = val;
@@ -871,7 +903,12 @@ export class InProcessFoundryHost {
       if (!url.pathname.startsWith("/api/v2/ontologies")) {
         return jsonRes(404, { errorCode: "NOT_FOUND", errorName: "RouteNotFound", parameters: {} });
       }
-      const parts = url.pathname.slice("/api/v2/".length).split("/").map(decodeURIComponent);
+      let parts: string[];
+      try {
+        parts = url.pathname.slice("/api/v2/".length).split("/").map(decodeURIComponent);
+      } catch {
+        throw new InProcessFoundryError("INVALID_ARGUMENT", "Malformed percent-encoding in path", 400);
+      }
       if (parts.length === 1 || (parts.length === 2 && parts[1] === "")) {
         return jsonRes(200, {
           data: [
@@ -1000,6 +1037,7 @@ export class InProcessFoundryHost {
       if (collection === "actions" && method === "POST" && a && b === "apply") {
         const action = this.resolveAction(a);
         if (!action) return jsonRes(404, { errorCode: "NOT_FOUND", errorName: "ActionTypeNotFound", parameters: { actionType: a } });
+        return await this.exclusive(async () => {
         const { validation, planned } = this.validateAndPlan(action, body.parameters ?? {});
         if (validation.result === "INVALID" || body.options?.mode === "VALIDATE_ONLY") {
           return jsonRes(200, { validation });
@@ -1011,6 +1049,8 @@ export class InProcessFoundryHost {
           this.commitSeq += 1;
           this.headCid = sha256Hex(`${this.headCid}:${item.cid}:${this.commitSeq}`);
           const entry: CommittedEnvelopeEntry = { cid: item.cid, envelope: item.envelope, recordKind: item.objectType, logicalId: item.pk, seq: this.commitSeq };
+          const replaced = this.entries.get(item.slot);
+          if (replaced) this.usedNonces.delete(replaced.envelope.nonceHex);
           this.entries.set(item.slot, entry);
           this.rows.set(item.slot, structuredClone(item.row));
           return { type: item.type, objectType: item.objectType, pk: item.pk };
@@ -1031,6 +1071,7 @@ export class InProcessFoundryHost {
           });
         }
         return jsonRes(200, { validation });
+        });
       }
 
       return jsonRes(404, { errorCode: "NOT_FOUND", errorName: "RouteNotFound", parameters: { path: url.pathname } });

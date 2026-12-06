@@ -13,7 +13,7 @@
 // each-operation consent) and follow yataverse's Drive pack client (src/drive-packs.mts):
 // receipt {sha256, bytes} checked, then an independent GET whose digest must match. Isomorphic.
 
-import { aesGcmOpen, aesGcmSeal, fromUtf8, hkdfSha256, randomBytes, sha256Hex, utf8 } from "./bytes.ts";
+import { aesGcmOpen, aesGcmSeal, concat, fromUtf8, hkdfSha256, randomBytes, sha256Hex, utf8 } from "./bytes.ts";
 import { InProcessFoundryError, type EncryptedSnapshot, type InProcessFoundryHost } from "./in-process-foundry.ts";
 import { cidOf, decodeDagCbor, encodeCarV1Single, encodeDagCbor, parseCarV1Single } from "./ipld.ts";
 
@@ -96,10 +96,31 @@ export async function openSnapshotPack(car: Uint8Array, storeKey: Uint8Array, bi
   return snapshot;
 }
 
-async function readBounded(response: Response, max: number): Promise<Uint8Array> {
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.length > max) throw new InProcessFoundryError("RESPONSE_LIMIT", "Response exceeds its bound", 502);
-  return bytes;
+/** Stream the body, stop once it passes max, and give up after timeoutMs (as yataverse's readResponse). */
+async function readBounded(response: Response, max: number, timeoutMs = 30_000): Promise<Uint8Array> {
+  if (!response.body) throw new InProcessFoundryError("RESPONSE_MALFORMED", "Response has no body", 502);
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    reader.cancel().catch(() => undefined);
+  }, timeoutMs);
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (timedOut) throw new InProcessFoundryError("RESPONSE_TIMEOUT", "Response took too long", 504);
+      if (done) break;
+      size += value.length;
+      if (size > max) throw new InProcessFoundryError("RESPONSE_LIMIT", "Response exceeds its bound", 502);
+      chunks.push(value);
+    }
+  } finally {
+    clearTimeout(timer);
+    await reader.cancel().catch(() => undefined);
+  }
+  return concat(chunks);
 }
 
 export interface PinClientOptions {
@@ -130,7 +151,13 @@ export function createPackClient({ broker, origin = YATAVERSE_ORIGIN, verifyRece
       if (bytes.length < 1 || bytes.length > PACK_LIMIT) throw new InProcessFoundryError("INVALID_PACK_SIZE", "Pack is empty or over 12 MiB", 413);
       const id = sha256Hex(bytes);
       const response = await request("upload", id, { method: "PUT", headers: { "Content-Type": "application/vnd.ipld.car" }, body: bytes as BodyInit });
-      const receipt = JSON.parse(fromUtf8(await readBounded(response, 2048))) as { sha256?: string; bytes?: number };
+      let receipt: { sha256?: string; bytes?: number };
+      try {
+        receipt = JSON.parse(fromUtf8(await readBounded(response, 2048)));
+      } catch (err) {
+        if (err instanceof InProcessFoundryError) throw err;
+        throw new InProcessFoundryError("RECEIPT_MISMATCH", "Receipt is not JSON", 502);
+      }
       if (receipt?.sha256 !== id || receipt.bytes !== bytes.length) throw new InProcessFoundryError("RECEIPT_MISMATCH", "Receipt does not match the pack", 502);
       if (verifyReceipt) await verifyReceipt(receipt, { id, size: bytes.length });
       if ((await download(id)).length !== bytes.length) throw new InProcessFoundryError("RECEIPT_MISMATCH", "Read-back differs", 502);
