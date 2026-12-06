@@ -29,6 +29,10 @@
     "./osdk": {
       "types": "./dist/src/series-client.d.ts",
       "default": "./dist/src/series-client.js"
+    },
+    "./osdk-host": {
+      "types": "./dist/src/osdk-host/index.d.ts",
+      "default": "./dist/src/osdk-host/index.js"
     }
   },
   "files": [
