@@ -69,7 +69,8 @@ This opt-in command builds unsigned, arm64-v8a release APKs for Itonami item
 entry accepts a separately pinned Pylori QA input. Run it on Apple Silicon
 macOS with `sandbox-exec`, Xcode Command Line Tools (including
 `/usr/bin/python3`), Node 24 and standalone pnpm
-10.17.1. Install JDK 21, Android platform 37.0 revision 2, build-tools 36.1.0,
+10.17.1. Install JDK 21, Android SDK Platform 36 for the Tauri Android library,
+Android SDK Platform 37.0 revision 2 for the app, build-tools 36.1.0,
 NDK 27.0.12077973, SDK licenses, and Rust 1.95.0 with the
 `aarch64-linux-android` target ahead of time. The entry checks the locked Tauri
 CLI 3.0.0-alpha.6 and its generated AGP 9.3.1 and Gradle 9.6.1. It needs access
@@ -97,9 +98,11 @@ in the run directory, initializes a fresh Android project, and uses
 `pnpm exec tauri android build --apk --target aarch64 --ci -- --locked`.
 Cargo, rustup settings, Gradle, Android user, Java, pnpm and temporary paths
 belong to this run. The installed Rust toolchain is mounted read-only in the
-isolated rustup home. Cargo first fetches the full locked dependency set into
-the run's cache, including macOS host dependencies used during Android
-cross-compilation. Cargo then runs offline for the locked Tauri build.
+isolated rustup home. Both SDK platforms are exposed read-only in the isolated
+SDK, and the report records their revisions. Cargo first fetches the full
+locked dependency set into the run's cache, including macOS host dependencies
+used during Android cross-compilation. Cargo then runs offline for the locked
+Tauri build.
 The build sandbox excludes user data and signing tools and exposes a refusing
 `adb` stub. The Gradle guard from App Build item 717 (`e11596`) requires null
 signing configs and checks the task graph before tasks run. Its exceptions
