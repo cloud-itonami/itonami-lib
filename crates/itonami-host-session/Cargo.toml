@@ -1,0 +1,9 @@
+[package]
+name = "itonami-host-session"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "AGPL-3.0-or-later"
+description = "Opt-in native host-session authentication and operation authorization contract"
+repository = "https://github.com/cloud-itonami/itonami-lib"
+publish = false

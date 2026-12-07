@@ -1,7 +1,11 @@
-# The two Rust crates every series app shell depends on. Each repository pins
-# them by git `rev` (a commit SHA, never a branch or tag); see README.md.
+# Series app shells pin the shared build and host crates by git `rev`.
+# The host-session contract is a separate opt-in library.
 [workspace]
 resolver = "2"
-members = ["crates/itonami-series-host", "crates/itonami-series-build"]
+members = [
+    "crates/itonami-series-host",
+    "crates/itonami-series-build",
+    "crates/itonami-host-session",
+]
 # Scratch clones (bump-series.ts --work, worker output) hold other crates.
 exclude = [".agent-output"]
