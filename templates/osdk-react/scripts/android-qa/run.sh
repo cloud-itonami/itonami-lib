@@ -1,13 +1,13 @@
 #!/bin/bash
 set -euo pipefail
 
-if [[ $# != 6 || $(/usr/bin/uname -sm) != 'Darwin arm64' ]]; then
-    echo 'Usage on Apple Silicon: android:qa-unsigned-release NEW_DIR SDK JDK RUSTUP_HOME RUSTUP_BIN PNPM_BIN (absolute paths)' >&2
+if [[ $(/usr/bin/uname -sm) != 'Darwin arm64' ]] || [[ $# != 6 && $# != 10 ]]; then
+    echo 'Usage: android:qa-unsigned-release NEW_DIR SDK JDK RUSTUP_HOME RUSTUP_BIN PNPM_BIN [--pylori APP_CHECKOUT APP_SHA COMMON_SHA]' >&2
     exit 64
 fi
 
 directory() { (cd "$1" && pwd -P); }
-for arg in "$@"; do
+for arg in "${@:1:6}"; do
     [[ "$arg" == /* && "$arg" != *'"'* && "$arg" != *$'\n'* ]] || exit 64
 done
 if [[ $(node -p 'process.versions.node.split(".")[0]') != 24 ]]; then
@@ -28,23 +28,15 @@ build_tools=$(directory "$sdk/build-tools/36.1.0")
 platform=$(directory "$sdk/platforms/android-37.0")
 ndk=$(directory "$sdk/ndk/27.0.12077973")
 licenses=$(directory "$sdk/licenses")
-
-# Git reads only committed source. The archive excludes local dependencies,
-# generated files, Git configuration, private inputs and existing evidence.
-git_read() {
-    /usr/bin/env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 \
-        GIT_CONFIG_GLOBAL=/dev/null GIT_OPTIONAL_LOCKS=0 \
-        /usr/bin/git -C "$repo" "$@"
-}
-[[ -z $(git_read status --porcelain --untracked-files=no) ]] || {
-    echo 'Commit tracked changes before running synthetic Android QA' >&2; exit 1;
-}
-revision=$(git_read rev-parse --verify HEAD)
-[[ "$revision" =~ ^[0-9a-f]{40}$ && -x "$pnpm" && -x "$rustup" && -x "$java/bin/java" ]]
-
-/bin/mkdir "$run"
+[[ -x "$pnpm" && -x "$rustup" && -x "$java/bin/java" ]]
+if [[ $# == 10 ]]; then
+    [[ "$7" == --pylori && "$8" == /* && "$9" =~ ^[0-9a-f]{40}$ && "${10}" =~ ^[0-9a-f]{40}$ ]]
+    "$node_bin" "$repo/templates/osdk-react/scripts/android-qa/source.ts" "$run" "$repo" "$8" "$9" "${10}"
+else
+    "$node_bin" "$repo/templates/osdk-react/scripts/android-qa/source.ts" "$run" "$repo"
+fi
+revision=$("$node_bin" -p 'require(process.argv[1]).commonSha' "$run/source-evidence.json")
 /bin/mkdir -p "$run"/{source,bin,tmp,home,xdg,cargo,rustup/toolchains,target,gradle/init.d,java,android-user,logs,sdk/platform-tools,sdk/build-tools,sdk/platforms,sdk/ndk}
-git_read archive "$revision" | COPYFILE_DISABLE=1 /usr/bin/tar -xf - -C "$run/source"
 qa="$run/source/templates/osdk-react/scripts/android-qa"
 /bin/cp "$qa/unsigned-only.gradle" "$run/gradle/init.d/"
 /bin/ln -s "$build_tools" "$run/sdk/build-tools/36.1.0"
@@ -58,8 +50,9 @@ qa="$run/source/templates/osdk-react/scripts/android-qa"
 /bin/cp "$qa/rustup.sh" "$run/bin/rustup"
 /bin/chmod +x "$run/bin/"* "$run/sdk/platform-tools/adb"
 /bin/ln -s "$pnpm" "$run/bin/pnpm"
+/bin/ln -s "$node_bin" "$run/bin/node"
 
-isolated=(/usr/bin/env -i "HOME=$run/home" "PATH=$run/bin:$(/usr/bin/dirname "$node_bin"):$toolchain/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+isolated=(/usr/bin/env -i "HOME=$run/home" "PATH=$run/bin:$toolchain/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     "TMPDIR=$run/tmp/" "TMP=$run/tmp" "TEMP=$run/tmp"
     "XDG_CACHE_HOME=$run/xdg" "XDG_DATA_HOME=$run/xdg" "XDG_CONFIG_HOME=$run/xdg"
     "CARGO_HOME=$run/cargo" "CARGO_TARGET_DIR=$run/target" CARGO_BUILD_JOBS=3
@@ -79,6 +72,6 @@ cd "$run"
     -D "RUN=$run" -D "JDK=$java" -D "SDK_BUILD_TOOLS=$build_tools" -D "SDK_PLATFORM=$platform" \
     -D "SDK_NDK=$ndk" -D "SDK_LICENSES=$licenses" -D "RUST_TOOLCHAIN=$toolchain" -D "PNPM=$pnpm" \
     -D "RUSTUP_BIN=$(node -p 'require("node:fs").realpathSync(process.argv[1])' "$rustup")" \
-    -D "NODE=$(/usr/bin/dirname "$(/usr/bin/dirname "$node_bin")")" \
+    -D "NODE_BIN=$node_bin" \
     /bin/bash "$qa/build.sh" "$run" 2>&1 | /usr/bin/tee "$run/logs/build.log"
 "${isolated[@]}" "$node_bin" "$qa/verify.ts" "$run" 2>&1 | /usr/bin/tee "$run/logs/verify.log"

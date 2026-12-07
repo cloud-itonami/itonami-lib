@@ -15,9 +15,10 @@
         (subpath (param "RUST_TOOLCHAIN"))
         (literal (param "RUSTUP_BIN"))
         (literal (param "PNPM"))
-        (subpath (param "NODE"))))))
+        (literal (param "NODE_BIN"))))))
 (deny file-write*
     (require-not (require-any (subpath (param "RUN")) (literal "/dev/null") (literal "/dev/tty"))))
+(deny file-write* (literal (string-append (param "RUN") "/source-evidence.json")))
 (deny file-read-data file-write*
     (regex #"\.([jJ][kK][sS]|[kK][eE][yY][sS][tT][oO][rR][eE]|[pP]12|[pP][fF][xX]|[kK][eE][yY])$" #"/apksigner\.jar$")
     (subpath "/Library/Keychains") (subpath "/System/Library/Keychains"))

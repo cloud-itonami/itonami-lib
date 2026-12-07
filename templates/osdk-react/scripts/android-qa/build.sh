@@ -4,12 +4,12 @@ run=$1
 template="$run/source/templates/osdk-react"
 qa="$template/scripts/android-qa"
 
-[[ $(pnpm --version) == 10.17.1 ]]
-node --version
+pnpm_version=$(pnpm --version)
+[[ "$pnpm_version" == 10.17.1 ]]
 "$JAVA_HOME/bin/java" -version 2> "$run/logs/java-version.log"
-/usr/bin/grep -E 'version "21\.' "$run/logs/java-version.log"
-cargo --version | /usr/bin/grep '^cargo 1\.95\.0 '
-rustc --version | /usr/bin/grep '^rustc 1\.95\.0 '
+java_version=$(/usr/bin/grep -E 'version "21\.' "$run/logs/java-version.log")
+cargo_version=$(cargo --version | /usr/bin/grep '^cargo 1\.95\.0 ')
+rustc_version=$(rustc --version | /usr/bin/grep '^rustc 1\.95\.0 ')
 rustup target list --installed | /usr/bin/grep -Fx aarch64-linux-android
 /usr/bin/grep -Ex 'Pkg\.Revision[[:space:]]*=[[:space:]]*27\.0\.12077973' "$NDK_HOME/source.properties"
 /usr/bin/grep -Ex 'Pkg\.Revision[[:space:]]*=[[:space:]]*36\.1\.0' "$ANDROID_HOME/build-tools/36.1.0/source.properties"
@@ -17,14 +17,37 @@ rustup target list --installed | /usr/bin/grep -Fx aarch64-linux-android
 
 cd "$template"
 pnpm install --frozen-lockfile
-[[ $(pnpm exec tauri --version) == 'tauri-cli 3.0.0-alpha.6' ]]
-pnpm run build
-pnpm run tauri:stage "$run/fixture"
+tauri_version=$(pnpm exec tauri --version)
+[[ "$tauri_version" == 'tauri-cli 3.0.0-alpha.6' ]]
+node -e 'const [file, pnpm, java, cargo, rustc, tauri] = process.argv.slice(1);
+    require("node:fs").writeFileSync(file, JSON.stringify({node: process.version, pnpm, java, cargo, rustc, tauri,
+      agp: "9.3.1", gradle: "9.6.1", androidBuildTools: "36.1.0", androidPlatform: "37.0 rev 2", ndk: "27.0.12077973"}));' \
+    "$run/tool-versions.json" "$pnpm_version" "$java_version" "$cargo_version" "$rustc_version" "$tauri_version"
+if [[ -d "$run/pylori" ]]; then
+    [[ -z ${VITE_PYLORI_OPERATOR_MODE+x} ]]
+    node "$qa/contract.ts" "$run"
+    cd "$run/pylori"
+    pnpm install --frozen-lockfile
+    pnpm run osdk:all
+    for dotenv in .env*; do
+        [[ ! -e "$dotenv" && ! -L "$dotenv" ]] || { echo 'Pylori QA excludes .env files' >&2; exit 1; }
+    done
+    [[ -z ${VITE_PYLORI_OPERATOR_MODE+x} ]]
+    pnpm run build
+    # Use the common pin without changing the Pylori dependency manifest.
+    export QA_TAURI_BIN="$template/node_modules/.bin/tauri"
+    [[ ! -e node_modules/.bin/tauri && ! -L node_modules/.bin/tauri ]]
+    /usr/bin/printf '%s\n' '#!/bin/bash' 'exec "$QA_TAURI_BIN" "$@"' > node_modules/.bin/tauri
+    /bin/chmod +x node_modules/.bin/tauri
+else
+    pnpm run build
+    pnpm run tauri:stage "$run/fixture"
+    cd "$run/fixture/app"
+    /bin/ln -s "$template/node_modules" node_modules
+fi
 
-cd "$run/fixture/app"
-/bin/ln -s "$template/node_modules" node_modules
 pnpm exec tauri android init --ci --skip-targets-install
-node "$qa/prepare.ts" "$PWD"
+node "$qa/prepare.ts" "$run"
 cargo fetch --manifest-path src-tauri/Cargo.toml --locked --target aarch64-linux-android
 export CARGO_NET_OFFLINE=true
 pnpm exec tauri android build --apk --target aarch64 --ci -- --locked

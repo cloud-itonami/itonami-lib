@@ -64,9 +64,11 @@ of that archive.
 
 ## Build an unsigned Android release APK for synthetic QA
 
-This opt-in command builds the shared ISCO 9999 review fixture for Itonami
-item 659 (`e14242`). Run it on Apple Silicon macOS with `sandbox-exec`, Xcode
-Command Line Tools (including `/usr/bin/python3`), Node 24 and standalone pnpm
+This opt-in command builds unsigned, arm64-v8a release APKs for Itonami item
+659 (`e14242`). It defaults to the shared ISCO 9999 review fixture. The same
+entry accepts a separately pinned Pylori QA input. Run it on Apple Silicon
+macOS with `sandbox-exec`, Xcode Command Line Tools (including
+`/usr/bin/python3`), Node 24 and standalone pnpm
 10.17.1. Install JDK 21, Android platform 37.0 revision 2, build-tools 36.1.0,
 NDK 27.0.12077973, SDK licenses, and Rust 1.95.0 with the
 `aarch64-linux-android` target ahead of time. The entry checks the locked Tauri
@@ -99,13 +101,51 @@ isolated rustup home.
 The build sandbox excludes user data and signing tools and exposes a refusing
 `adb` stub. The Gradle guard from App Build item 717 (`e11596`) requires null
 signing configs and checks the task graph before tasks run. Its exceptions
-match only the reviewed release metadata task paths and AGP classes.
+match only the reviewed release metadata task paths and AGP classes. The Node
+allowlist names only the executable used by the run.
+
+### Pylori inputs for Kanji 652 and App Build 661
+
+Use a clean Pylori checkout at the exact approved head of Pylori PR #1 and a
+clean common checkout at the separately selected commit. Set `PYLORI_SHA`
+and `COMMON_SHA` to their full commit IDs. Use an authenticated `gh` session
+to check both commits and tree IDs against GitHub and confirm the Pylori PR
+head. Authentication happens before the build environment is cleared. The
+run reads the committed blobs directly and stages only the app build inputs.
+
+```sh
+# Run from templates/osdk-react in the selected common checkout.
+unset VITE_PYLORI_OPERATOR_MODE
+pnpm run android:qa-unsigned-release \
+  "$QA_RUN_DIR" "$ANDROID_SDK_DIR" "$JDK21_HOME" \
+  "$RUSTUP_TOOLCHAINS_HOME" "$RUSTUP_BIN" "$PNPM_BIN" \
+  --pylori "$PYLORI_CHECKOUT" "$PYLORI_SHA" "$COMMON_SHA"
+```
+
+`PYLORI_CHECKOUT` is the absolute checkout root. The entry rejects a set
+operator variable, including an empty value, and excludes `.env` inputs. It
+uses Pylori's frozen pnpm dependencies, `osdk:all`, Vite build, native host,
+Cargo lock, and Tauri configuration with the common Tauri CLI and Android
+preparation. Pylori PR #1 candidate
+`b50077632a9e8ef038773e731810b8049ca19654` supplies package
+`network.itonami.pylori`, version `0.1.0` (`1000`), and `libpylori_lib.so`.
+The expected verified output is
+`$QA_RUN_DIR/product/itonami-pylori-arm64-v8a-release-unsigned.apk` with
+`$QA_RUN_DIR/product/evidence.json`. Kanji records the selected common pin and
+approved Pylori revision, App Build owns the separately admitted APK run, and
+App QA 660 owns signed-host and product acceptance.
 
 `product/evidence.json` accompanies the verified APK. It records package
 `network.itonami.isco9999osdkreactfixture`, version `0.1.0` (`1000`), the
 synthetic app source SHA and common SHA (the same commit for this template),
 and the guest SHA-256 read back from Tauri's embedded host data in the packaged
-ELF. It also records APK SHA-256 and byte count, arm64-v8a ABI, ELF LOAD and
+ELF. Pylori instead records the independently resolved app and common
+commits and trees. Its guest digest covers the sorted JSON map of packaged
+Vite asset paths and SHA-256 hashes, including the packaged HTML entry after
+Tauri's CSP transformation. The verifier compares the entry's asset URLs
+with the staged Vite entry and verifies the remaining asset bytes against the
+Vite output. The report also contains the tool versions, invocation, APK
+SHA-256 and byte count, arm64-v8a ABI, ELF LOAD and
 ZIP 16 KiB checks, and the non-debuggable, non-test, offline manifest. Logs
 include the Gradle guard, manifest, ELF, `zipalign` and signing readbacks.
 The verifier checks ZIP structure and CRC, rejects APK Signing Blocks and JAR
@@ -115,11 +155,12 @@ missing `META-INF/MANIFEST.MF` diagnostic qualifies as unsigned. Signed APKs,
 malformed artifacts and verifier failures stop before a verified product is
 published. A successful run produces both the APK and `evidence.json`.
 
-This command is scoped to the restricted synthetic fixture. The standard
+This command is scoped to unsigned synthetic QA. The standard
 `:android` debug workflow, release signing, Store publication and product
 acceptance retain their own entry points. App Build item 539 (`e11847`)
 records the earlier unsigned QA recipe on PR #9's then-current head. Each new
 head requires its own build and verification evidence.
 
-Run the container verifier's synthetic checks without an Android build from
-`templates/osdk-react` with `python3 -B scripts/android-qa/test_apk_contents.py`.
+Run the synthetic source and container checks without an Android build from
+`templates/osdk-react` with `node --test ../../test/android-qa-source.test.ts`
+and `python3 -B scripts/android-qa/test_apk_contents.py`.

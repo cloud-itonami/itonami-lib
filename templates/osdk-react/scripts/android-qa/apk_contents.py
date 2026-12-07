@@ -16,7 +16,7 @@ class SignedError(ArtifactError):
     pass
 
 
-def extract(apk, destination):
+def extract(apk, destination, shell_library="libitonami_series_app_lib.so"):
     data = apk.read_bytes()
     eocd = data.rfind(b"PK\x05\x06", max(len(data) - 65557, 0))
     if eocd < 0 or len(data) - eocd < 22:
@@ -38,7 +38,7 @@ def extract(apk, destination):
             native = [n for n in names if n.startswith("lib/") and not n.endswith("/")]
             if not native or any(not re.fullmatch(r"lib/arm64-v8a/[\w.-]+\.so", n) for n in native):
                 raise ArtifactError("expected arm64-v8a native libraries only")
-            if "lib/arm64-v8a/libitonami_series_app_lib.so" not in native:
+            if "lib/arm64-v8a/" + shell_library not in native:
                 raise ArtifactError("synthetic shell library is missing")
             dex = [n for n in names if re.fullmatch(r"classes\d*\.dex", n)]
             for name in native:
@@ -54,7 +54,7 @@ def extract(apk, destination):
 
 if __name__ == "__main__":
     try:
-        print(json.dumps(extract(Path(sys.argv[1]), Path(sys.argv[2]))))
+        print(json.dumps(extract(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3])))
     except SignedError as error:
         sys.exit(f"Signed artifact rejected: {error}")
     except (ArtifactError, OSError) as error:
