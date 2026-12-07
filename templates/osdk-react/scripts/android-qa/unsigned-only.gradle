@@ -1,0 +1,37 @@
+import java.util.Locale
+
+gradle.projectsEvaluated {
+    def app = gradle.rootProject.findProject(':app')
+    if (app != null) {
+        def android = app.extensions.findByName('android')
+        if (android == null || android.defaultConfig.signingConfig != null ||
+                android.buildTypes.any { it.signingConfig != null } || android.productFlavors.any { it.signingConfig != null }) {
+            throw new GradleException('QA unsigned guard requires null signingConfig on every build type')
+        }
+    }
+}
+gradle.taskGraph.whenReady { graph ->
+    if (gradle.rootProject.findProject(':app') == null) return
+    def metadataTasks = [
+        ':app:stripUniversalReleaseDebugSymbols': 'StripDebugSymbolsTask',
+        ':app:mergeUniversalReleaseNativeDebugMetadata': 'MergeNativeDebugMetadataTask',
+        ':app:writeUniversalReleaseSigningConfigVersions': 'SigningConfigVersionsWriterTask',
+    ]
+    def forbidden = graph.allTasks.findAll { task ->
+        def metadataClass = metadataTasks[task.path]
+        if (metadataClass != null) {
+            def expected = Class.forName(['com.android.build.gradle', 'internal', 'tasks', metadataClass].join('.'),
+                                         false, task.class.classLoader)
+            if (!expected.isAssignableFrom(task.class)) {
+                throw new GradleException('Unexpected Gradle task type ' + task.path)
+            }
+            return false
+        }
+        def name = task.name.toLowerCase(Locale.ROOT)
+        name.contains('debug') || name.contains('signing') || name.startsWith('sign')
+    }
+    if (!forbidden.isEmpty()) {
+        throw new GradleException('QA unsigned guard forbids signing and debug tasks: ' + forbidden*.path)
+    }
+    println('QA unsigned guard: all signing configurations null; only reviewed release metadata tasks allowed')
+}

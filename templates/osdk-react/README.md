@@ -61,3 +61,62 @@ To run from a separate build directory, copy this template and set
 build uses its vendor pins, shell and Git revision. If using a library archive,
 also set `ITONAMI_SOURCE_COMMIT` and `ITONAMI_SOURCE_DIRTY` to the provenance
 of that archive.
+
+## Build an unsigned Android release APK for synthetic QA
+
+This opt-in command builds the shared ISCO 9999 review fixture for Itonami
+item 659 (`e14242`). Run it on Apple Silicon macOS with `sandbox-exec`, Xcode
+Command Line Tools (including `/usr/bin/python3`), Node 24 and standalone pnpm
+10.17.1. Install JDK 21, Android platform 37.0 revision 2, build-tools 36.1.0,
+NDK 27.0.12077973, SDK licenses, and Rust 1.95.0 with the
+`aarch64-linux-android` target ahead of time. The entry checks the locked Tauri
+CLI 3.0.0-alpha.6 and its generated AGP 9.3.1 and Gradle 9.6.1. It needs access
+to public package registries and Gradle distributions for cold dependency
+staging. Its resource gate must cover the full run, including dependency
+downloads, web and native builds, and APK verification.
+
+From a clean, committed common checkout, set these paths to installed tools
+and a new output directory on directly mounted APFS. The output directory's
+parent must exist. Use a fresh directory for each run.
+
+```sh
+cd templates/osdk-react
+pnpm run android:qa-unsigned-release \
+  "$QA_RUN_DIR" "$ANDROID_SDK_DIR" "$JDK21_HOME" \
+  "$RUSTUP_TOOLCHAINS_HOME" "$RUSTUP_BIN" "$PNPM_BIN"
+```
+
+All six paths are absolute. `RUSTUP_TOOLCHAINS_HOME` is the rustup home with
+`toolchains/1.95.0-aarch64-apple-darwin` and `RUSTUP_BIN` names the `rustup`
+executable. `PNPM_BIN` names the standalone `pnpm` executable. The command
+exports the common commit, builds and stages the existing restricted template
+in the run directory, initializes a fresh Android project, and uses
+`pnpm exec tauri android build --apk --target aarch64 --ci -- --locked`.
+Cargo, Gradle, Android user, Java, pnpm and temporary paths belong to this run.
+The build sandbox excludes user data and signing tools and exposes a refusing
+`adb` stub. The Gradle guard from App Build item 717 (`e11596`) requires null
+signing configs and checks the task graph before tasks run. Its exceptions
+match only the reviewed release metadata task paths and AGP classes.
+
+`product/evidence.json` accompanies the verified APK. It records package
+`network.itonami.isco9999osdkreactfixture`, version `0.1.0` (`1000`), the
+synthetic app source SHA and common SHA (the same commit for this template),
+and the guest SHA-256 read back from Tauri's embedded host data in the packaged
+ELF. It also records APK SHA-256 and byte count, arm64-v8a ABI, ELF LOAD and
+ZIP 16 KiB checks, and the non-debuggable, non-test, offline manifest. Logs
+include the Gradle guard, manifest, ELF, `zipalign` and signing readbacks.
+The verifier checks ZIP structure and CRC, rejects APK Signing Blocks and JAR
+signing entries, then invokes build-tools `apksigner verify --verbose` with an
+isolated environment. Only exit 1 with `DOES NOT VERIFY` and the expected
+missing `META-INF/MANIFEST.MF` diagnostic qualifies as unsigned. Signed APKs,
+malformed artifacts and verifier failures stop before a verified product is
+published. A successful run produces both the APK and `evidence.json`.
+
+This command is scoped to the restricted synthetic fixture. The standard
+`:android` debug workflow, release signing, Store publication and product
+acceptance retain their own entry points. App Build item 539 (`e11847`)
+records the earlier unsigned QA recipe on PR #9's then-current head. Each new
+head requires its own build and verification evidence.
+
+Run the container verifier's synthetic checks without an Android build from
+`templates/osdk-react` with `python3 -B scripts/android-qa/test_apk_contents.py`.
