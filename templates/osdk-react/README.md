@@ -75,9 +75,10 @@ to public package registries and Gradle distributions for cold dependency
 staging. Its resource gate must cover the full run, including dependency
 downloads, web and native builds, and APK verification.
 
-From a clean, committed common checkout, set these paths to installed tools
-and a new output directory on directly mounted APFS. The output directory's
-parent must exist. Use a fresh directory for each run.
+Put Node 24 and pnpm 10.17.1 on `PATH`. From a clean, committed common checkout,
+set these paths to installed tools and a new output directory on directly
+mounted APFS. The output directory's parent must exist. Use a fresh directory
+for each run.
 
 ```sh
 cd templates/osdk-react
@@ -92,7 +93,9 @@ executable. `PNPM_BIN` names the standalone `pnpm` executable. The command
 exports the common commit, builds and stages the existing restricted template
 in the run directory, initializes a fresh Android project, and uses
 `pnpm exec tauri android build --apk --target aarch64 --ci -- --locked`.
-Cargo, Gradle, Android user, Java, pnpm and temporary paths belong to this run.
+Cargo, rustup settings, Gradle, Android user, Java, pnpm and temporary paths
+belong to this run. The installed Rust toolchain is mounted read-only in the
+isolated rustup home.
 The build sandbox excludes user data and signing tools and exposes a refusing
 `adb` stub. The Gradle guard from App Build item 717 (`e11596`) requires null
 signing configs and checks the task graph before tasks run. Its exceptions

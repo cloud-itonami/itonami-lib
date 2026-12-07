@@ -10,6 +10,10 @@ directory() { (cd "$1" && pwd -P); }
 for arg in "$@"; do
     [[ "$arg" == /* && "$arg" != *'"'* && "$arg" != *$'\n'* ]] || exit 64
 done
+if [[ $(node -p 'process.versions.node.split(".")[0]') != 24 ]]; then
+    echo 'Put Node 24 on PATH before running synthetic Android QA' >&2
+    exit 64
+fi
 
 repo=$(directory "$(/usr/bin/dirname "$0")/../../../..")
 run=$(directory "$(/usr/bin/dirname "$1")")/$(/usr/bin/basename "$1")
@@ -39,7 +43,7 @@ revision=$(git_read rev-parse --verify HEAD)
 [[ "$revision" =~ ^[0-9a-f]{40}$ && -x "$pnpm" && -x "$rustup" && -x "$java/bin/java" ]]
 
 /bin/mkdir "$run"
-/bin/mkdir -p "$run"/{source,bin,tmp,home,xdg,cargo,target,gradle/init.d,java,android-user,logs,sdk/platform-tools,sdk/build-tools,sdk/platforms,sdk/ndk}
+/bin/mkdir -p "$run"/{source,bin,tmp,home,xdg,cargo,rustup/toolchains,target,gradle/init.d,java,android-user,logs,sdk/platform-tools,sdk/build-tools,sdk/platforms,sdk/ndk}
 git_read archive "$revision" | COPYFILE_DISABLE=1 /usr/bin/tar -xf - -C "$run/source"
 qa="$run/source/templates/osdk-react/scripts/android-qa"
 /bin/cp "$qa/unsigned-only.gradle" "$run/gradle/init.d/"
@@ -47,6 +51,7 @@ qa="$run/source/templates/osdk-react/scripts/android-qa"
 /bin/ln -s "$platform" "$run/sdk/platforms/android-37.0"
 /bin/ln -s "$ndk" "$run/sdk/ndk/27.0.12077973"
 /bin/ln -s "$licenses" "$run/sdk/licenses"
+/bin/ln -s "$toolchain" "$run/rustup/toolchains/1.95.0-aarch64-apple-darwin"
 /usr/bin/printf '%s\n' '#!/bin/bash' 'echo "Device access is outside synthetic QA" >&2' 'exit 125' > "$run/bin/adb"
 /usr/bin/printf '%s\n' '#!/bin/bash' 'echo "Use pnpm for synthetic QA" >&2' 'exit 125' > "$run/bin/npm"
 /bin/cp "$run/bin/adb" "$run/sdk/platform-tools/adb"
@@ -62,7 +67,7 @@ isolated=(/usr/bin/env -i "HOME=$run/home" "PATH=$run/bin:$(/usr/bin/dirname "$n
     "GRADLE_USER_HOME=$run/gradle" 'GRADLE_OPTS=-Dorg.gradle.daemon=false -Dorg.gradle.workers.max=2 -Dorg.gradle.jvmargs=-Xmx2g'
     "ANDROID_USER_HOME=$run/android-user" "ANDROID_HOME=$run/sdk" "ANDROID_SDK_ROOT=$run/sdk"
     "NDK_HOME=$ndk" "ANDROID_NDK_HOME=$ndk" "ANDROID_NDK_ROOT=$ndk"
-    "RUSTUP_HOME=$rustup_home" RUSTUP_TOOLCHAIN=1.95.0-aarch64-apple-darwin "QA_RUSTUP=$rustup"
+    "RUSTUP_HOME=$run/rustup" RUSTUP_TOOLCHAIN=1.95.0-aarch64-apple-darwin "QA_RUSTUP=$rustup"
     "ITONAMI_LIB_ROOT=$run/source" "ITONAMI_SOURCE_COMMIT=$revision" ITONAMI_SOURCE_DIRTY=false
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 npm_config_manage_package_manager_versions=false
     LC_ALL=C TZ=UTC CI=1 COPYFILE_DISABLE=1)
