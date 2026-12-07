@@ -97,7 +97,9 @@ in the run directory, initializes a fresh Android project, and uses
 `pnpm exec tauri android build --apk --target aarch64 --ci -- --locked`.
 Cargo, rustup settings, Gradle, Android user, Java, pnpm and temporary paths
 belong to this run. The installed Rust toolchain is mounted read-only in the
-isolated rustup home.
+isolated rustup home. Cargo first fetches the full locked dependency set into
+the run's cache, including macOS host dependencies used during Android
+cross-compilation. Cargo then runs offline for the locked Tauri build.
 The build sandbox excludes user data and signing tools and exposes a refusing
 `adb` stub. The Gradle guard from App Build item 717 (`e11596`) requires null
 signing configs and checks the task graph before tasks run. Its exceptions

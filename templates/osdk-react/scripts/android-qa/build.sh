@@ -48,6 +48,8 @@ fi
 
 pnpm exec tauri android init --ci --skip-targets-install
 node "$qa/prepare.ts" "$run"
-cargo fetch --manifest-path src-tauri/Cargo.toml --locked --target aarch64-linux-android
+# The Android build also resolves macOS host dependencies for build scripts and proc macros.
+# Fetch the full lockfile before taking Cargo offline.
+cargo fetch --manifest-path src-tauri/Cargo.toml --locked
 export CARGO_NET_OFFLINE=true
 pnpm exec tauri android build --apk --target aarch64 --ci -- --locked
