@@ -24,7 +24,11 @@ rustup=$5
 pnpm=$(node -p 'require("node:fs").realpathSync(process.argv[1])' "$6")
 node_bin=$(node -p 'require("node:fs").realpathSync(process.execPath)')
 toolchain=$(directory "$rustup_home/toolchains/1.95.0-aarch64-apple-darwin")
-build_tools=$(directory "$sdk/build-tools/36.1.0")
+build_tools_36_0=$(directory "$sdk/build-tools/36.0.0") || {
+    echo 'Install Android SDK Build-Tools 36.0.0 for the Tauri Android library' >&2
+    exit 1
+}
+build_tools_36_1=$(directory "$sdk/build-tools/36.1.0")
 platform36=$(directory "$sdk/platforms/android-36") || {
     echo 'Install Android SDK Platform 36 for the Tauri Android library' >&2
     exit 1
@@ -43,7 +47,8 @@ revision=$("$node_bin" -p 'require(process.argv[1]).commonSha' "$run/source-evid
 /bin/mkdir -p "$run"/{source,bin,tmp,home,xdg,cargo,rustup/toolchains,target,gradle/init.d,java,android-user,logs,sdk/platform-tools,sdk/build-tools,sdk/platforms,sdk/ndk}
 qa="$run/source/templates/osdk-react/scripts/android-qa"
 /bin/cp "$qa/unsigned-only.gradle" "$run/gradle/init.d/"
-/bin/ln -s "$build_tools" "$run/sdk/build-tools/36.1.0"
+/bin/ln -s "$build_tools_36_0" "$run/sdk/build-tools/36.0.0"
+/bin/ln -s "$build_tools_36_1" "$run/sdk/build-tools/36.1.0"
 /bin/ln -s "$platform36" "$run/sdk/platforms/android-36"
 /bin/ln -s "$platform37" "$run/sdk/platforms/android-37.0"
 /bin/ln -s "$ndk" "$run/sdk/ndk/27.0.12077973"
@@ -74,7 +79,8 @@ isolated=(/usr/bin/env -i "HOME=$run/home" "PATH=$run/bin:$toolchain/bin:/usr/bi
 # apksigner only in verify mode and receives no inherited user environment.
 cd "$run"
 "${isolated[@]}" /usr/bin/sandbox-exec -f "$qa/build.sb" \
-    -D "RUN=$run" -D "JDK=$java" -D "SDK_BUILD_TOOLS=$build_tools" \
+    -D "RUN=$run" -D "JDK=$java" \
+    -D "SDK_BUILD_TOOLS_36_0=$build_tools_36_0" -D "SDK_BUILD_TOOLS_36_1=$build_tools_36_1" \
     -D "SDK_PLATFORM_36=$platform36" -D "SDK_PLATFORM_37=$platform37" \
     -D "SDK_NDK=$ndk" -D "SDK_LICENSES=$licenses" -D "RUST_TOOLCHAIN=$toolchain" -D "PNPM=$pnpm" \
     -D "RUSTUP_BIN=$(node -p 'require("node:fs").realpathSync(process.argv[1])' "$rustup")" \

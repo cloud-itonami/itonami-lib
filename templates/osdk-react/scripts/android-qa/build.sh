@@ -12,6 +12,8 @@ cargo_version=$(cargo --version | /usr/bin/grep '^cargo 1\.95\.0 ')
 rustc_version=$(rustc --version | /usr/bin/grep '^rustc 1\.95\.0 ')
 rustup target list --installed | /usr/bin/grep -Fx aarch64-linux-android
 /usr/bin/grep -Ex 'Pkg\.Revision[[:space:]]*=[[:space:]]*27\.0\.12077973' "$NDK_HOME/source.properties"
+# AGP defaults the Tauri library to 36.0.0; the generated app pins 36.1.0.
+/usr/bin/grep -Ex 'Pkg\.Revision[[:space:]]*=[[:space:]]*36\.0\.0' "$ANDROID_HOME/build-tools/36.0.0/source.properties"
 /usr/bin/grep -Ex 'Pkg\.Revision[[:space:]]*=[[:space:]]*36\.1\.0' "$ANDROID_HOME/build-tools/36.1.0/source.properties"
 platform36="$ANDROID_HOME/platforms/android-36"
 [[ -r "$platform36/android.jar" ]]
@@ -27,7 +29,7 @@ tauri_version=$(pnpm exec tauri --version)
 node -e 'const [file, pnpm, java, cargo, rustc, tauri, platform36Revision] = process.argv.slice(1);
     require("node:fs").writeFileSync(file, JSON.stringify({node: process.version, pnpm, java, cargo, rustc, tauri,
       agp: "9.3.1", gradle: "9.6.1", androidBuildTools: "36.1.0", androidPlatform: "37.0 rev 2",
-      androidLibraryPlatform: "36 rev " + platform36Revision, ndk: "27.0.12077973"}));' \
+      androidLibraryBuildTools: "36.0.0", androidLibraryPlatform: "36 rev " + platform36Revision, ndk: "27.0.12077973"}));' \
     "$run/tool-versions.json" "$pnpm_version" "$java_version" "$cargo_version" "$rustc_version" "$tauri_version" "$platform36_revision"
 if [[ -d "$run/pylori" ]]; then
     [[ -z ${VITE_PYLORI_OPERATOR_MODE+x} ]]

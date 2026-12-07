@@ -8,7 +8,8 @@
       (require-not (require-any
         (subpath (param "RUN"))
         (subpath (param "JDK"))
-        (subpath (param "SDK_BUILD_TOOLS"))
+        (subpath (param "SDK_BUILD_TOOLS_36_0"))
+        (subpath (param "SDK_BUILD_TOOLS_36_1"))
         (subpath (param "SDK_PLATFORM_36"))
         (subpath (param "SDK_PLATFORM_37"))
         (subpath (param "SDK_NDK"))
