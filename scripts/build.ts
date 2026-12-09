@@ -195,21 +195,27 @@ export function checkProfile(profile, source, now = new Date(), lib = LIB) {
   }
 }
 
+const ACTION_IMPORT = /^import \{[^}]*\} from "\.\/action\.js";\n/m;
 const VIEW_IMPORT = /^import \{[^}]*\} from "\.\/view\.js";\n/m;
 
 /**
- * The guest's one inline script: view.js and form.js without their `export`
- * keywords, then guest.js without its view.js import. All are lib files, so
- * the text (and its CSP hash) is the same for every app of one lib commit.
+ * The guest's one inline script: action.js, view.js (without its action.js
+ * import) and form.js without their `export` keywords, then guest.js without
+ * its view.js import. All are lib files, so the text (and its CSP hash) is
+ * the same for every app of one lib commit.
  */
 export function guestScript(lib = LIB) {
+  const action = readFileSync(resolve(lib, "src/action.js"), "utf8");
   const view = readFileSync(resolve(lib, "src/view.js"), "utf8");
   const form = readFileSync(resolve(lib, "src/form.js"), "utf8");
   const guest = readFileSync(resolve(lib, "src/guest.js"), "utf8");
-  if (/^\s*import\b/m.test(view)) throw new Error("src/view.js must not import: it is inlined into the restricted guest");
+  if (/^\s*import\b/m.test(action)) throw new Error("src/action.js must not import: it is inlined into the restricted guest");
+  if (!ACTION_IMPORT.test(view)) throw new Error("src/view.js must import from ./action.js on one line");
+  const viewInlined = view.replace(ACTION_IMPORT, "");
+  if (/^\s*import\b/m.test(viewInlined)) throw new Error("src/view.js must only import from ./action.js: it is inlined into the restricted guest");
   if (/^\s*import\b/m.test(form)) throw new Error("src/form.js must not import: it is inlined into the restricted guest");
   if (!VIEW_IMPORT.test(guest)) throw new Error("src/guest.js must import from ./view.js on one line");
-  const script = view.replace(/^export /gm, "") + "\n" + form.replace(/^export /gm, "") + "\n" + guest.replace(VIEW_IMPORT, "");
+  const script = action.replace(/^export /gm, "") + "\n" + viewInlined.replace(/^export /gm, "") + "\n" + form.replace(/^export /gm, "") + "\n" + guest.replace(VIEW_IMPORT, "");
   if (/^\s*(import|export)\b/m.test(script)) throw new Error("the restricted guest script still has an import or export");
   if (/<\/script/i.test(script)) throw new Error("the restricted guest script contains </script");
   checkNoSubmit(script, "the restricted guest script");
@@ -401,7 +407,7 @@ export async function build(appRoot = process.cwd(), env = process.env, { now = 
   if (!restricted) {
     generated["index.html"] = fill(await readFile(resolve(lib, "src/index.html"), "utf8"), "index.html", { CSP: csp, TITLE: title });
     generated["data.js"] = `export default ${JSON.stringify(data, null, 1)};\n`;
-    for (const name of ["style.css", "app.js", "view.js"]) assets[name] = `src/${name}`;
+    for (const name of ["style.css", "action.js", "app.js", "view.js"]) assets[name] = `src/${name}`;
     assets["vendor/kotoba-client-runtime.js"] = "vendor/kotoba-client-runtime.js";
   } else {
     // The guest artifact is pinned to the commit it is built from.
@@ -415,7 +421,7 @@ export async function build(appRoot = process.cwd(), env = process.env, { now = 
     guest = { revision: state.source_commit, sha256: sha(bytes), "max-bytes": bytes.length };
     generated["index.html"] = fill(await readFile(resolve(lib, "src/host.html"), "utf8"), "host.html", { CSP: csp, TITLE: title });
     generated["host-data.js"] = `export default ${JSON.stringify({ descriptor, requestedCapabilities, app: appMetadata, artifact: guest, guest: html }, null, 1)};\n`;
-    for (const name of ["host.css", "host.js", "view.js"]) assets[name] = `src/${name}`;
+    for (const name of ["host.css", "action.js", "host.js", "view.js"]) assets[name] = `src/${name}`;
     for (const name of ["kotoba-client-runtime.js", "kotoba-client-consent.css"]) {
       assets[`vendor/${name}`] = `vendor/restricted-wasm-v1/${name}`;
     }

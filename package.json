@@ -26,6 +26,10 @@
     "./view": "./src/view.js",
     "./package.json": "./package.json",
     "./form": "./src/form.js",
+    "./action": {
+      "types": "./src/action.d.ts",
+      "default": "./src/action.js"
+    },
     "./osdk": {
       "types": "./dist/src/series-client.d.ts",
       "default": "./dist/src/series-client.js"
@@ -57,7 +61,7 @@
     "typecheck": "pnpm generate:sdk && tsc --noEmit",
     "build": "pnpm generate:sdk && tsc -p tsconfig.package.json && tsc",
     "prepare": "pnpm run build",
-    "test": "pnpm run build && node --test --test-concurrency=1 test/*.test.ts && node scripts/check-public.ts"
+    "test": "pnpm run build && node --test --test-concurrency=1 test/*.test.ts test/action-audit.test.mts && node scripts/check-public.ts"
   },
   "dependencies": {
     "@tauri-apps/cli": "3.0.0-alpha.6",
