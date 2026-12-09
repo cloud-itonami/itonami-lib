@@ -21,4 +21,4 @@ try {
 }
 
 const problems = clientRuntimeProblems(data.descriptor, [], globalThis.location?.origin);
-export const { dispatchSeriesOperation, readSeriesAudit } = mountSeriesViewer(document, data, { storage, problems });
+export const { dryRunSeriesOperation, dispatchSeriesOperation, readSeriesAudit } = mountSeriesViewer(document, data, { storage, problems });

@@ -1,3 +1,5 @@
+import { createActionAuditLog, createActionPipeline } from "./action.js";
+
 // Repository data becomes a pure tree of view nodes. The viewer binding and
 // renderer use the document supplied by the caller.
 //
@@ -70,13 +72,12 @@ export function seriesScreen(data, tabId, problems = []) {
   };
 }
 
-/** Shared by human and agent callers. Tab selection returns view state and persists nothing. */
-export function executeSeriesOp(data, tabId, request, problems = []) {
-  const { op, params, actor, targetObjectApiName } = request ?? {};
+function seriesAuditMeta(data, tabId, request) {
+  const { op, actor, targetObjectApiName } = request ?? {};
   const actorKind = actor?.kind;
   const expectedTargetObjectApiName = typeof op === "string" && Object.hasOwn(SERIES_OBJECTS, op)
     ? SERIES_OBJECTS[op] : null;
-  const context = {
+  return {
     op: typeof op === "string" ? op : null,
     actorKind: typeof actorKind === "string" ? actorKind : null,
     targetObjectApiName: typeof targetObjectApiName === "string" ? targetObjectApiName : null,
@@ -85,30 +86,58 @@ export function executeSeriesOp(data, tabId, request, problems = []) {
     screenId: `series.${tabId}`,
     effect: expectedTargetObjectApiName ? "read" : null,
     route: "local",
-    timestamp: new Date().toISOString(),
   };
-  function reject(reason, field) {
-    throw new SeriesOperationError(Object.freeze({ ...context, outcome: "rejected", reason, field }));
+}
+
+function validateSeriesOp(data, tabId, request, problems = []) {
+  const { op, params, actor, targetObjectApiName } = request ?? {};
+  const meta = seriesAuditMeta(data, tabId, request);
+  if (actor?.kind !== "human" && actor?.kind !== "agent") {
+    return { valid: false, reason: "INVALID_ACTOR_KIND", field: "actor.kind", meta };
   }
-  if (actorKind !== "human" && actorKind !== "agent") reject("INVALID_ACTOR_KIND", "actor.kind");
-  if (!expectedTargetObjectApiName) reject("UNKNOWN_OPERATION", "op");
-  if (targetObjectApiName !== expectedTargetObjectApiName) reject("TARGET_OBJECT_MISMATCH", "targetObjectApiName");
+  if (!meta.expectedTargetObjectApiName) {
+    return { valid: false, reason: "UNKNOWN_OPERATION", field: "op", meta };
+  }
+  if (targetObjectApiName !== meta.expectedTargetObjectApiName) {
+    return { valid: false, reason: "TARGET_OBJECT_MISMATCH", field: "targetObjectApiName", meta };
+  }
   const screen = seriesScreen(data, tabId, problems);
-  if (!screen.ops.includes(op)) reject("OPERATION_UNAVAILABLE", "op");
-  let result;
-  if (op === SERIES_TAB_SELECT) {
-    const tabId = params?.tab;
-    if (!screen.view.tabs.some((tab) => tab.id === tabId)) reject("INVALID_TAB", "params.tab");
-    result = seriesScreen(data, tabId);
-  } else {
-    const appId = params?.appId;
-    if (typeof appId !== "string" || appId !== data.identity.id) reject("INVALID_APP_ID", "params.appId");
-    result = screen.data;
+  if (!screen.ops.includes(op)) {
+    return { valid: false, reason: "OPERATION_UNAVAILABLE", field: "op", meta };
   }
-  return {
-    result,
-    audit: Object.freeze({ ...context, outcome: "applied", reason: null, field: null }),
-  };
+  if (op === SERIES_TAB_SELECT) {
+    const next = params?.tab;
+    if (!screen.view.tabs.some((tab) => tab.id === next)) {
+      return { valid: false, reason: "INVALID_TAB", field: "params.tab", meta };
+    }
+    return { valid: true, preview: seriesScreen(data, next), meta };
+  }
+  const appId = params?.appId;
+  if (typeof appId !== "string" || appId !== data.identity.id) {
+    return { valid: false, reason: "INVALID_APP_ID", field: "params.appId", meta };
+  }
+  return { valid: true, preview: screen.data, meta };
+}
+
+function defaultSeriesApprove(ctx) {
+  if (ctx.meta?.effect === "read") {
+    return { approved: true, approver: ctx.actor?.kind ?? "viewer", reason: "READ_ONLY_LOCAL_OP" };
+  }
+  return { approved: false, approver: null, reason: "APPROVAL_REQUIRED" };
+}
+
+/** Shared by human and agent callers. Tab selection returns view state and persists nothing. */
+export function executeSeriesOp(data, tabId, request, problems = [], { dryRun = false, approve = null } = {}) {
+  const pipeline = createActionPipeline({
+    validate: (req) => validateSeriesOp(data, tabId, req, problems),
+    approve: approve ?? defaultSeriesApprove,
+    apply: (_req, { validation }) => validation.preview,
+    getArgs: (req) => req?.params ?? null,
+    formatAudit: (_base, { validation }) => validation.meta ?? {},
+  });
+  const outcome = dryRun ? pipeline.dryRunSync(request) : pipeline.executeSync(request);
+  if (!outcome.ok) throw new SeriesOperationError(outcome.audit);
+  return { result: outcome.result, audit: outcome.audit };
 }
 
 export class SeriesOperationError extends Error {
@@ -120,8 +149,8 @@ export class SeriesOperationError extends Error {
   }
 }
 
-/** Bind both entry points to the same session-local dispatcher and audit history. */
-export function mountSeriesViewer(doc, data, { storage = null, problems = [] } = {}) {
+/** Bind both entry points to the same session-local action pipeline and append-only audit history. */
+export function mountSeriesViewer(doc, data, { storage = null, problems = [], approve = null, auditLog = null } = {}) {
   const { classification, title, stateSchema } = data.identity;
   doc.getElementById("classification").textContent = classification;
   doc.getElementById("title").textContent = title;
@@ -129,24 +158,38 @@ export function mountSeriesViewer(doc, data, { storage = null, problems = [] } =
   const panel = doc.getElementById("panel");
   const tabs = tabsFor(data);
   const buttons = new Map();
-  const audits = [];
+  const log = auditLog ?? createActionAuditLog();
   let current = problems.length ? TAB_OVERVIEW : readSelectedTab(storage, stateSchema, tabs) ?? TAB_OVERVIEW;
 
-  function dispatchSeriesOperation(request, { saveTab = true } = {}) {
-    let outcome;
-    try {
-      outcome = executeSeriesOp(data, current, request, problems);
-    } catch (error) {
-      if (error instanceof SeriesOperationError) audits.push(error.audit);
-      throw error;
-    }
-    if (outcome.audit.op === SERIES_TAB_SELECT) {
-      render(outcome.result);
-      current = outcome.result.view.tab;
-      if (saveTab) writeSelectedTab(storage, stateSchema, current);
-    }
-    audits.push(outcome.audit);
-    return outcome;
+  const pipeline = createActionPipeline({
+    auditLog: log,
+    validate: (request) => validateSeriesOp(data, current, request, problems),
+    approve: approve ?? defaultSeriesApprove,
+    getArgs: (request) => request?.params ?? null,
+    formatAudit: (_base, { validation }) => validation.meta ?? {},
+    apply(_request, { op, validation, options }) {
+      const result = validation.preview;
+      if (op === SERIES_TAB_SELECT) {
+        render(result);
+        current = result.view.tab;
+        if (options?.saveTab !== false) writeSelectedTab(storage, stateSchema, current);
+      }
+      return result;
+    },
+  });
+
+  function dryRunSeriesOperation(request, options = {}) {
+    return pipeline.dryRunSync(request, options);
+  }
+
+  function dispatchSeriesOperation(request, { saveTab = true, dryRun = false, approve: callApprove } = {}) {
+    if (dryRun) return pipeline.dryRunSync(request);
+    const outcome = pipeline.executeSync(request, {
+      saveTab,
+      ...(callApprove !== undefined ? { approve: callApprove } : {}),
+    });
+    if (!outcome.ok) throw new SeriesOperationError(outcome.audit);
+    return { result: outcome.result, audit: outcome.audit };
   }
 
   function select(tab, saveTab) {
@@ -191,7 +234,7 @@ export function mountSeriesViewer(doc, data, { storage = null, problems = [] } =
     select(current, false);
   }
 
-  return { dispatchSeriesOperation, readSeriesAudit: () => audits.slice() };
+  return { dryRunSeriesOperation, dispatchSeriesOperation, readSeriesAudit: () => pipeline.readAudit() };
 }
 
 /** Same pure node shape as panelTree, for both the guest and trusted viewer. */

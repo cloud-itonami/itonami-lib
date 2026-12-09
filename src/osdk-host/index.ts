@@ -4,4 +4,5 @@
 // package by commit SHA.
 export * from "./in-process-foundry.ts";
 export * from "./encrypted-pin.ts";
+export * from "./action-path.ts";
 export { Cid, cidOf, decodeDagCbor, encodeCarV1Single, encodeDagCbor, parseCarV1Single, verifyBlock } from "./ipld.ts";

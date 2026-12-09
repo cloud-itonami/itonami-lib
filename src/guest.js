@@ -8,4 +8,4 @@
 import { mountSeriesViewer } from "./view.js";
 
 const data = JSON.parse(document.getElementById("data").textContent);
-const { dispatchSeriesOperation, readSeriesAudit } = mountSeriesViewer(document, data);
+const { dryRunSeriesOperation, dispatchSeriesOperation, readSeriesAudit } = mountSeriesViewer(document, data);
