@@ -13,12 +13,16 @@
   "include": [
     ".generated/sdk/**/*.ts",
     ".generated/uiux-eval-sdk/**/*.ts",
+    ".generated/work-control-sdk/**/*.ts",
     "ontology/series.ts",
     "ontology/uiux-eval.mts",
     "ontology/uiux-eval-queries.ts",
+    "ontology/work-control.mts",
+    "ontology/work-control-queries.ts",
     "scripts/generate-sdk.ts",
     "src/series-client.ts",
     "src/osdk-host/*.ts",
-    "src/uiux-eval/*.ts"
+    "src/uiux-eval/*.ts",
+    "src/work-control/*.ts"
   ]
 }

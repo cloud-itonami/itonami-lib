@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { generateClientSdkVersionTwoPointZero } from "@osdk/generator";
 import { OntologyIrToFullMetadataConverter } from "@osdk/generator-converters.ontologyir";
 import { UIUX_EVAL_QUERY_TYPES } from "../ontology/uiux-eval-queries.ts";
+import { WORK_CONTROL_QUERY_TYPES } from "../ontology/work-control-queries.ts";
 
 const run = promisify(execFile);
 const root = new URL("../", import.meta.url);
@@ -105,4 +106,14 @@ await compileAndGenerate({
   packageName: "itonami-uiux-eval/1",
   queryTypes: UIUX_EVAL_QUERY_TYPES as unknown as FullMetadata["queryTypes"],
   emitEmbeddedIrExportName: "UIUX_EVAL_ONTOLOGY_IR_JSON",
+});
+
+// 3. Canonical Syachi/Itonami TOC + Dijkstra Agent Work-Control OSDK ontology
+await compileAndGenerate({
+  inputRelativePath: "ontology/work-control.mts",
+  ontologyFileName: "work-control-ontology.json",
+  sdkDirName: "work-control-sdk",
+  packageName: "itonami-work-control/1",
+  queryTypes: WORK_CONTROL_QUERY_TYPES as unknown as FullMetadata["queryTypes"],
+  emitEmbeddedIrExportName: "WORK_CONTROL_ONTOLOGY_IR_JSON",
 });
