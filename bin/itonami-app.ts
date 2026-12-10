@@ -5,6 +5,7 @@
 //   itonami-app test             (in app/) build, then this lib's checks of the repository
 //   itonami-app android          (in app/) build the debug APK and verify it
 //   itonami-app verify-apk <apk> (in app/) verify an APK against this app
+//   itonami-app uiux-eval [dir]  run canonical UIUX & responsive OSDK evaluation
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -12,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "../scripts/build.ts";
 
 const [command, ...args] = process.argv.slice(2);
-const usage = "usage: itonami-app <init|build|test|android|verify-apk> [...]";
+const usage = "usage: itonami-app <init|build|test|android|verify-apk|uiux-eval> [...]";
 
 async function main() {
   switch (command) {
@@ -53,6 +54,10 @@ async function main() {
       for (const c of v.checks) console.log(`${c.ok ? "ok  " : "FAIL"} ${c.name}: ${c.detail}`);
       console.log(`sha256 ${v.sha256}`);
       return v.ok ? 0 : 1;
+    }
+    case "uiux-eval": {
+      const { runUiuxEvalCli } = await import("../src/uiux-eval/cli.ts");
+      return await runUiuxEvalCli(args);
     }
     default:
       console.error(usage);

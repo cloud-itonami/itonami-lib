@@ -128,7 +128,26 @@ export interface ParsedObjectType {
   pluralDisplayName: string;
   primaryKey: string;
   titleProperty: string;
-  properties: Record<string, { apiName: string; dataType: Json; displayName: string }>;
+  properties: Record<string, { apiName: string; dataType: Json; displayName: string; sharedPropertyTypeApiName?: string }>;
+  implementsInterfaces: string[];
+  implementsInterfaces2: Record<string, { properties: Record<string, string> }>;
+  sharedPropertyTypeMapping: Record<string, string>;
+}
+
+export interface ParsedInterfaceType {
+  apiName: string;
+  displayName: string;
+  description: string;
+  properties: Record<string, { apiName: string; dataType: Json; displayName: string; description: string; required: boolean }>;
+  extendsInterfaces: string[];
+  implementedBy: string[];
+}
+
+export interface ParsedSharedPropertyType {
+  apiName: string;
+  displayName: string;
+  description: string;
+  dataType: Json;
 }
 
 export interface ParsedLink {
@@ -168,9 +187,38 @@ export interface ParsedModel {
   description: string;
   definitionDigest: string;
   objectTypes: Record<string, ParsedObjectType>;
+  interfaceTypes: Record<string, ParsedInterfaceType>;
+  sharedPropertyTypes: Record<string, ParsedSharedPropertyType>;
   links: ParsedLink[];
   actionTypes: Record<string, ParsedAction>;
 }
+
+export interface QueryHandler {
+  metadata: {
+    apiName: string;
+    displayName?: string;
+    description?: string;
+    rid?: string;
+    version?: string;
+    parameters: Record<string, { description?: string; dataType: Json; required: boolean }>;
+    output: Json;
+    typeReferences?: Record<string, Json>;
+  };
+  execute: (parameters: Json, host: InProcessFoundryHost) => unknown | Promise<unknown>;
+}
+
+export interface ActionValidationCheckResult {
+  valid: boolean;
+  submissionCriteria?: Array<{ configuredFailureMessage: string; result: "VALID" | "INVALID" }>;
+  parameterErrors?: Record<string, Array<{ type: string; reason?: string }>>;
+}
+
+export type ActionValidator = (ctx: {
+  action: ParsedAction;
+  rawParams: Json;
+  values: Record<string, unknown>;
+  host: InProcessFoundryHost;
+}) => ActionValidationCheckResult | void;
 
 function wireTypeFromIr(irType: Json): Json {
   const kind = String(irType?.type ?? "string");
@@ -204,24 +252,115 @@ export function parseOntologyIr(rawText: string, meta: ModelMeta): ParsedModel {
   const definitionDigest = sha256Hex(rawText);
   const { ontology } = JSON.parse(rawText) as { ontology: Json };
 
+  const sharedPropertyTypes: Record<string, ParsedSharedPropertyType> = {};
+  for (const [apiName, entry] of Object.entries<Json>(ontology.sharedPropertyTypes ?? {})) {
+    const spt = entry.sharedPropertyType ?? entry;
+    sharedPropertyTypes[apiName] = {
+      apiName,
+      displayName: spt.displayMetadata?.displayName ?? apiName,
+      description: spt.displayMetadata?.description ?? "",
+      dataType: wireTypeFromIr(spt.type),
+    };
+  }
+
+  const interfaceTypes: Record<string, ParsedInterfaceType> = {};
+  for (const [apiName, entry] of Object.entries<Json>(ontology.interfaceTypes ?? {})) {
+    const iface = entry.interfaceType ?? entry;
+    const properties: ParsedInterfaceType["properties"] = {};
+    for (const [propName, propDef] of Object.entries<Json>(iface.propertiesV2 ?? {})) {
+      const spt = propDef?.sharedPropertyType;
+      if (!spt) continue;
+      properties[propName] = {
+        apiName: propName,
+        dataType: wireTypeFromIr(spt.type),
+        displayName: spt.displayMetadata?.displayName ?? propName,
+        description: spt.displayMetadata?.description ?? "",
+        required: propDef.required === true,
+      };
+    }
+    for (const [propName, propDef] of Object.entries<Json>(iface.propertiesV3 ?? {})) {
+      if (properties[propName]) continue;
+      const spt = propDef?.sharedPropertyBasedPropertyType?.sharedPropertyType;
+      const idp = propDef?.interfaceDefinedPropertyType;
+      if (spt) {
+        properties[propName] = {
+          apiName: propName,
+          dataType: wireTypeFromIr(spt.type),
+          displayName: spt.displayMetadata?.displayName ?? propName,
+          description: spt.displayMetadata?.description ?? "",
+          required: propDef?.sharedPropertyBasedPropertyType?.requireImplementation === true,
+        };
+      } else if (idp) {
+        properties[propName] = {
+          apiName: propName,
+          dataType: wireTypeFromIr(idp.type),
+          displayName: idp.displayMetadata?.displayName ?? propName,
+          description: idp.displayMetadata?.description ?? "",
+          required: idp.required !== false,
+        };
+      }
+    }
+    interfaceTypes[apiName] = {
+      apiName,
+      displayName: iface.displayMetadata?.displayName ?? apiName,
+      description: iface.displayMetadata?.description ?? "",
+      properties,
+      extendsInterfaces: Array.isArray(iface.extendsInterfaces) ? [...iface.extendsInterfaces] : [],
+      implementedBy: [],
+    };
+  }
+
   const objectTypes: Record<string, ParsedObjectType> = {};
   for (const [apiName, entry] of Object.entries<Json>(ontology.objectTypes ?? {})) {
     const ot = entry.objectType;
     const properties: ParsedObjectType["properties"] = {};
+    const sharedPropertyTypeMapping: Record<string, string> = {};
     for (const [propName, prop] of Object.entries<Json>(ot.propertyTypes ?? {})) {
+      const sptApiName = typeof prop.sharedPropertyTypeApiName === "string" ? prop.sharedPropertyTypeApiName : undefined;
+      if (sptApiName) sharedPropertyTypeMapping[sptApiName] = propName;
       properties[propName] = {
         apiName: propName,
         dataType: wireTypeFromIr(prop.type),
         displayName: prop.displayMetadata?.displayName ?? propName,
+        ...(sptApiName ? { sharedPropertyTypeApiName: sptApiName } : {}),
       };
+    }
+    const implementsInterfaces: string[] = [];
+    const implementsInterfaces2: Record<string, { properties: Record<string, string> }> = {};
+    const rawImpls = Array.isArray(ot.implementsInterfaces2) ? ot.implementsInterfaces2 : [];
+    for (const impl of rawImpls) {
+      const ifaceName = String(impl?.interfaceTypeApiName ?? "");
+      if (!ifaceName) continue;
+      if (!implementsInterfaces.includes(ifaceName)) implementsInterfaces.push(ifaceName);
+      const propMap: Record<string, string> = {};
+      for (const [ifaceProp, target] of Object.entries<Json>(impl.propertiesV2 ?? {})) {
+        const mapped = target?.propertyTypeRid ?? target?.propertyApiName;
+        if (typeof mapped === "string") {
+          propMap[ifaceProp] = mapped;
+          sharedPropertyTypeMapping[ifaceProp] = mapped;
+        }
+      }
+      for (const [ifaceProp, mapped] of Object.entries<Json>(impl.properties ?? {})) {
+        if (typeof mapped === "string" && !propMap[ifaceProp]) {
+          propMap[ifaceProp] = mapped;
+          sharedPropertyTypeMapping[ifaceProp] = mapped;
+        }
+      }
+      implementsInterfaces2[ifaceName] = { properties: propMap };
+      if (interfaceTypes[ifaceName] && !interfaceTypes[ifaceName].implementedBy.includes(apiName)) {
+        interfaceTypes[ifaceName].implementedBy.push(apiName);
+      }
     }
     objectTypes[apiName] = {
       apiName,
       displayName: ot.displayMetadata?.displayName ?? apiName,
       pluralDisplayName: ot.displayMetadata?.pluralDisplayName ?? `${apiName}s`,
       primaryKey: ot.primaryKeys?.[0] ?? Object.keys(properties)[0],
-      titleProperty: ot.titlePropertyApiName ?? ot.primaryKeys?.[0] ?? Object.keys(properties)[0],
+      titleProperty: ot.titlePropertyApiName ?? ot.titlePropertyTypeRid ?? ot.primaryKeys?.[0] ?? Object.keys(properties)[0],
       properties,
+      implementsInterfaces,
+      implementsInterfaces2,
+      sharedPropertyTypeMapping,
     };
   }
 
@@ -327,6 +466,8 @@ export function parseOntologyIr(rawText: string, meta: ModelMeta): ParsedModel {
     description: meta.description ?? "",
     definitionDigest,
     objectTypes,
+    interfaceTypes,
+    sharedPropertyTypes,
     links,
     actionTypes,
   };
@@ -335,8 +476,12 @@ export function parseOntologyIr(rawText: string, meta: ModelMeta): ParsedModel {
 export interface InProcessHostOptions {
   /** The app's ontology (loadOntologyModel / parseOntologyIr). */
   model: ParsedModel;
-  /** Runs on every row before it is sealed and on every action's raw parameters; throw to refuse. */
+  /** Runs on every row before it is sealed and on every action/query's raw parameters; throw to refuse. */
   guard?: (payload: unknown, path: string) => void;
+  /** Foundry v2 Query/Function handlers served via /queryTypes and /queries/{apiName}/execute. */
+  queries?: Record<string, QueryHandler>;
+  /** Domain-level validators invoked during VALIDATE_ONLY and VALIDATE_AND_EXECUTE. */
+  actionValidators?: Record<string, ActionValidator>;
   appScope?: string;
   storeId?: string;
   keyId?: string;
@@ -360,10 +505,22 @@ export class InProcessFoundryHost {
   private networkAttempts = 0;
 
   private readonly guard?: (payload: unknown, path: string) => void;
+  private readonly queries = new Map<string, QueryHandler>();
+  private readonly actionValidators = new Map<string, ActionValidator>();
 
   constructor(options: InProcessHostOptions) {
     this.model = options.model;
     this.guard = options.guard;
+    if (options.queries) {
+      for (const [name, handler] of Object.entries(options.queries)) {
+        this.queries.set(name, handler);
+      }
+    }
+    if (options.actionValidators) {
+      for (const [name, validator] of Object.entries(options.actionValidators)) {
+        this.actionValidators.set(name, validator);
+      }
+    }
     this.appScope = options.appScope ?? `app-${options.model.id}`;
     this.storeId = options.storeId ?? `${options.model.id}-store-default`;
     this.keyId = options.keyId ?? "local-key-1";
@@ -373,6 +530,14 @@ export class InProcessFoundryHost {
     }
     this.keyBytes = Uint8Array.from(key);
     this.trustedAnchorSeq = options.expectedRollbackAnchorSeq ?? 0;
+  }
+
+  registerQuery(apiName: string, handler: QueryHandler): void {
+    this.queries.set(apiName, handler);
+  }
+
+  registerActionValidator(actionApiName: string, validator: ActionValidator): void {
+    this.actionValidators.set(actionApiName, validator);
   }
 
   getNetworkAttemptCount(): number {
@@ -531,17 +696,31 @@ export class InProcessFoundryHost {
     return rows;
   }
 
-  private matchesWhere(where: Json | undefined, row: Json): boolean {
+  private resolvePropertyField(objectType: string, rawField: string, ifaceName?: string): string {
+    const ot = this.model.objectTypes[objectType];
+    if (!ot) return rawField;
+    if (rawField in ot.properties) return rawField;
+    if (ifaceName && ot.implementsInterfaces2[ifaceName]?.properties[rawField]) {
+      return ot.implementsInterfaces2[ifaceName].properties[rawField];
+    }
+    if (ot.sharedPropertyTypeMapping[rawField]) {
+      return ot.sharedPropertyTypeMapping[rawField];
+    }
+    return rawField;
+  }
+
+  private matchesWhere(where: Json | undefined, row: Json, objectType?: string, ifaceName?: string): boolean {
     if (!where) return true;
     switch (where.type) {
       case "and":
-        return (where.value as Json[]).every((w) => this.matchesWhere(w, row));
+        return (where.value as Json[]).every((w) => this.matchesWhere(w, row, objectType, ifaceName));
       case "or":
-        return (where.value as Json[]).some((w) => this.matchesWhere(w, row));
+        return (where.value as Json[]).some((w) => this.matchesWhere(w, row, objectType, ifaceName));
       case "not":
-        return !this.matchesWhere(where.value, row);
+        return !this.matchesWhere(where.value, row, objectType, ifaceName);
       default: {
-        const field = where.propertyIdentifier?.apiName ?? where.field;
+        const rawField = where.propertyIdentifier?.apiName ?? where.field;
+        const field = objectType ? this.resolvePropertyField(objectType, rawField, ifaceName) : rawField;
         const actual = row[field];
         const val = where.value;
         switch (where.type) {
@@ -571,18 +750,124 @@ export class InProcessFoundryHost {
     }
   }
 
-  private evaluateObjectSet(objectSet: Json): Array<{ type: string; row: Json }> {
+  private hitKey(hit: { type: string; row: Json }): string {
+    const ot = this.model.objectTypes[hit.type];
+    return `${hit.type}::${String(hit.row[ot?.primaryKey ?? ""])}`;
+  }
+
+  private extractInterfaceScope(objectSet: Json): string | undefined {
+    if (!objectSet) return undefined;
+    switch (objectSet.type) {
+      case "interfaceBase":
+        return String(objectSet.interfaceType);
+      case "asType":
+        return this.model.interfaceTypes[String(objectSet.entityType)] ? String(objectSet.entityType) : undefined;
+      case "filter":
+        return this.extractInterfaceScope(objectSet.objectSet);
+      case "intersect":
+      case "union":
+      case "subtract": {
+        for (const sub of (objectSet.objectSets ?? []) as Json[]) {
+          const found = this.extractInterfaceScope(sub);
+          if (found) return found;
+        }
+        return undefined;
+      }
+      default:
+        return undefined;
+    }
+  }
+
+  private evaluateObjectSet(objectSet: Json, ifaceHint?: string): Array<{ type: string; row: Json }> {
     if (!objectSet) return [];
+    const activeIface = this.extractInterfaceScope(objectSet) ?? ifaceHint;
     switch (objectSet.type) {
       case "base": {
         const t = String(objectSet.objectType);
         return this.readAllRows(t).map((row) => ({ type: t, row }));
       }
+      case "interfaceBase": {
+        const ifaceName = String(objectSet.interfaceType);
+        const iface = this.model.interfaceTypes[ifaceName];
+        if (!iface) return [];
+        const out: Array<{ type: string; row: Json }> = [];
+        for (const otName of iface.implementedBy) {
+          for (const row of this.readAllRows(otName)) {
+            out.push({ type: otName, row });
+          }
+        }
+        return out;
+      }
       case "filter":
-        return this.evaluateObjectSet(objectSet.objectSet).filter((hit) => this.matchesWhere(objectSet.where, hit.row));
+        return this.evaluateObjectSet(objectSet.objectSet, activeIface).filter((hit) =>
+          this.matchesWhere(objectSet.where, hit.row, hit.type, activeIface),
+        );
+      case "asType": {
+        const target = String(objectSet.entityType);
+        const hits = this.evaluateObjectSet(objectSet.objectSet, activeIface);
+        if (this.model.objectTypes[target]) {
+          return hits.filter((h) => h.type === target);
+        }
+        const iface = this.model.interfaceTypes[target];
+        if (iface) {
+          return hits.filter((h) => iface.implementedBy.includes(h.type));
+        }
+        return [];
+      }
+      case "intersect": {
+        const sets = ((objectSet.objectSets ?? []) as Json[]).map((s) => this.evaluateObjectSet(s, activeIface));
+        if (sets.length === 0) return [];
+        let acc = sets[0];
+        for (let i = 1; i < sets.length; i += 1) {
+          const keys = new Set(sets[i].map((h) => this.hitKey(h)));
+          acc = acc.filter((h) => keys.has(this.hitKey(h)));
+        }
+        return acc;
+      }
+      case "union": {
+        const seen = new Set<string>();
+        const out: Array<{ type: string; row: Json }> = [];
+        for (const s of (objectSet.objectSets ?? []) as Json[]) {
+          for (const h of this.evaluateObjectSet(s, activeIface)) {
+            const k = this.hitKey(h);
+            if (!seen.has(k)) {
+              seen.add(k);
+              out.push(h);
+            }
+          }
+        }
+        return out;
+      }
+      case "subtract": {
+        const sets = ((objectSet.objectSets ?? []) as Json[]).map((s) => this.evaluateObjectSet(s, activeIface));
+        if (sets.length === 0) return [];
+        const excluded = new Set<string>();
+        for (let i = 1; i < sets.length; i += 1) {
+          for (const h of sets[i]) excluded.add(this.hitKey(h));
+        }
+        return sets[0].filter((h) => !excluded.has(this.hitKey(h)));
+      }
+      case "static": {
+        const out: Array<{ type: string; row: Json }> = [];
+        const rids: string[] = Array.isArray(objectSet.objects) ? objectSet.objects : [];
+        for (const rid of rids) {
+          const prefix = `ri.ontology.yataverse.object.${this.model.id}.`;
+          if (!rid.startsWith(prefix)) continue;
+          const rest = rid.slice(prefix.length);
+          const dot = rest.indexOf(".");
+          if (dot === -1) continue;
+          const typeName = rest.slice(0, dot);
+          const pk = this.extractPk(typeName, rid);
+          if (!pk) continue;
+          const row = this.readRow(typeName, pk);
+          if (row) out.push({ type: typeName, row });
+        }
+        return out;
+      }
       case "searchAround": {
-        const sourceHits = this.evaluateObjectSet(objectSet.objectSet);
+        const sourceHits = this.evaluateObjectSet(objectSet.objectSet, activeIface);
         const linkName = String(objectSet.link);
+        const seen = new Set<string>();
         const out: Array<{ type: string; row: Json }> = [];
         for (const hit of sourceHits) {
           const link = this.model.links.find((l) => l.sourceType === hit.type && l.apiName === linkName);
@@ -590,7 +875,14 @@ export class InProcessFoundryHost {
           const fkVal = hit.row[link.sourceKey];
           if (fkVal === undefined) continue;
           for (const candidate of this.readAllRows(link.targetType)) {
-            if (candidate[link.targetKey] === fkVal) out.push({ type: link.targetType, row: candidate });
+            if (candidate[link.targetKey] === fkVal) {
+              const targetHit = { type: link.targetType, row: candidate };
+              const k = this.hitKey(targetHit);
+              if (!seen.has(k)) {
+                seen.add(k);
+                out.push(targetHit);
+              }
+            }
           }
         }
         return out;
@@ -600,7 +892,64 @@ export class InProcessFoundryHost {
     }
   }
 
-  private wireObject(typeName: string, row: Json, select?: string[], excludeRid = false): Json {
+  private sortAndPaginate(
+    hits: Array<{ type: string; row: Json }>,
+    orderBy?: Json,
+    pageSize?: number,
+    pageToken?: string,
+    ifaceName?: string,
+  ): { page: Array<{ type: string; row: Json }>; nextPageToken?: string; totalCount: string } {
+    const sorted = [...hits];
+    const fields: Array<{ field: string; direction?: string }> = Array.isArray(orderBy?.fields) ? orderBy.fields : [];
+    if (fields.length > 0) {
+      sorted.sort((a, b) => {
+        for (const spec of fields) {
+          const fa = this.resolvePropertyField(a.type, spec.field, ifaceName);
+          const fb = this.resolvePropertyField(b.type, spec.field, ifaceName);
+          const va = a.row[fa];
+          const vb = b.row[fb];
+          if (va === vb) continue;
+          const dir = String(spec.direction ?? "asc").toLowerCase() === "desc" ? -1 : 1;
+          if (va === undefined || va === null) return 1;
+          if (vb === undefined || vb === null) return -1;
+          return va < vb ? -1 * dir : 1 * dir;
+        }
+        return 0;
+      });
+    }
+    const totalCount = String(sorted.length);
+    const offset = pageToken && /^\d+$/.test(pageToken) ? Number(pageToken) : 0;
+    const limit = typeof pageSize === "number" && pageSize > 0 ? pageSize : sorted.length;
+    const page = sorted.slice(offset, offset + limit);
+    const nextOffset = offset + page.length;
+    return {
+      page,
+      totalCount,
+      ...(nextOffset < sorted.length ? { nextPageToken: String(nextOffset) } : {}),
+    };
+  }
+
+  private interfaceToObjectTypeMappingsFor(ifaceName?: string): {
+    interfaceToObjectTypeMappings: Record<string, Record<string, Record<string, string>>>;
+    interfaceToObjectTypeMappingsV2: Record<string, Record<string, Record<string, Json>>>;
+  } {
+    if (!ifaceName || !this.model.interfaceTypes[ifaceName]) {
+      return { interfaceToObjectTypeMappings: {}, interfaceToObjectTypeMappingsV2: {} };
+    }
+    const iface = this.model.interfaceTypes[ifaceName];
+    const byOt: Record<string, Record<string, string>> = {};
+    for (const otName of iface.implementedBy) {
+      const ot = this.model.objectTypes[otName];
+      if (!ot) continue;
+      byOt[otName] = { ...(ot.implementsInterfaces2[ifaceName]?.properties ?? {}) };
+    }
+    return {
+      interfaceToObjectTypeMappings: { [ifaceName]: byOt },
+      interfaceToObjectTypeMappingsV2: {},
+    };
+  }
+
+  private wireObject(typeName: string, row: Json, select?: string[], excludeRid = false, includeDollarObjectType = false): Json {
     const ot = this.model.objectTypes[typeName];
     const pk = row[ot.primaryKey];
     const keys = select && select.length > 0 ? select : Object.keys(ot.properties);
@@ -609,6 +958,7 @@ export class InProcessFoundryHost {
       __primaryKey: pk,
       [ot.primaryKey]: pk,
     };
+    if (includeDollarObjectType) out.$objectType = typeName;
     if (!excludeRid) out.__rid = `ri.ontology.yataverse.object.${this.model.id}.${typeName}.${encodeURIComponent(JSON.stringify(pk)).replace(/\./g, "%2E")}`;
     if (row[ot.titleProperty] !== undefined) out.__title = String(row[ot.titleProperty]);
     for (const key of keys) {
@@ -638,8 +988,61 @@ export class InProcessFoundryHost {
     };
   }
 
+  private interfaceTypeWire(iface: ParsedInterfaceType): Json {
+    const rid = `ri.ontology.yataverse.interface-type.${this.model.id}.${iface.apiName}`;
+    const propsWire = Object.fromEntries(
+      Object.entries(iface.properties).map(([name, prop]) => [
+        name,
+        {
+          rid: `${rid}.property.${name}`,
+          apiName: name,
+          displayName: prop.displayName,
+          description: prop.description,
+          dataType: prop.dataType,
+          required: prop.required,
+          typeClasses: [],
+        },
+      ]),
+    );
+    return {
+      apiName: iface.apiName,
+      displayName: iface.displayName,
+      description: iface.description,
+      rid,
+      status: "ACTIVE",
+      properties: propsWire,
+      allProperties: propsWire,
+      propertiesV2: {},
+      allPropertiesV2: {},
+      extendsInterfaces: iface.extendsInterfaces,
+      allExtendsInterfaces: iface.extendsInterfaces,
+      implementedByObjectTypes: iface.implementedBy,
+      links: {},
+      allLinks: {},
+    };
+  }
+
+  private queryTypeWire(q: QueryHandler): Json {
+    return {
+      apiName: q.metadata.apiName,
+      displayName: q.metadata.displayName ?? q.metadata.apiName,
+      description: q.metadata.description ?? "",
+      rid: q.metadata.rid ?? `ri.function-registry.yataverse.function.${this.model.id}.${q.metadata.apiName}`,
+      version: q.metadata.version ?? "1.0.0",
+      parameters: q.metadata.parameters,
+      output: q.metadata.output,
+      typeReferences: q.metadata.typeReferences ?? {},
+    };
+  }
+
   private fullMetadataWire(ot: ParsedObjectType): Json {
     const links = this.model.links.filter((l) => l.sourceType === ot.apiName);
+    const implementsInterfaces2 = Object.fromEntries(
+      Object.entries(ot.implementsInterfaces2).map(([ifaceName, impl]) => [
+        ifaceName,
+        { properties: { ...impl.properties }, propertiesV2: {}, links: {}, actionTypes: {} },
+      ]),
+    );
     return {
       objectType: this.objectTypeWire(ot),
       linkTypes: links.map((l) => ({
@@ -651,9 +1054,9 @@ export class InProcessFoundryHost {
         ...(l.cardinality === "ONE" ? { foreignKeyPropertyApiName: l.foreignKeyProperty } : {}),
         linkTypeRid: `ri.ontology.yataverse.link-type.${this.model.id}.${l.linkTypeId}`,
       })),
-      implementsInterfaces: [],
-      implementsInterfaces2: {},
-      sharedPropertyTypeMapping: {},
+      implementsInterfaces: [...ot.implementsInterfaces],
+      implementsInterfaces2,
+      sharedPropertyTypeMapping: { ...ot.sharedPropertyTypeMapping },
     };
   }
 
@@ -707,6 +1110,13 @@ export class InProcessFoundryHost {
     return undefined;
   }
 
+  private resolveActionValidator(apiName: string): ActionValidator | undefined {
+    const exact = this.actionValidators.get(apiName);
+    if (exact) return exact;
+    const camel = apiName.replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase());
+    return this.actionValidators.get(camel);
+  }
+
   private validateAndPlan(action: ParsedAction, rawParams: Json): {
     validation: Json;
     planned: Array<{ type: "addObject" | "modifyObject"; objectType: string; pk: string; row: Json }>;
@@ -714,6 +1124,7 @@ export class InProcessFoundryHost {
     this.guard?.(rawParams, `action:${action.apiName}`);
     const parameters: Record<string, Json> = {};
     const values: Record<string, unknown> = {};
+    const submissionCriteria: Array<{ configuredFailureMessage: string; result: "VALID" | "INVALID" }> = [];
     let valid = true;
 
     for (const k of Object.keys(rawParams)) {
@@ -868,8 +1279,30 @@ export class InProcessFoundryHost {
       }
     }
 
+    const customValidator = this.resolveActionValidator(action.apiName);
+    if (customValidator) {
+      const check = customValidator({ action, rawParams, values, host: this });
+      if (check) {
+        if (!check.valid) valid = false;
+        if (Array.isArray(check.submissionCriteria)) {
+          submissionCriteria.push(...check.submissionCriteria);
+        }
+        if (check.parameterErrors) {
+          for (const [pName, errs] of Object.entries(check.parameterErrors)) {
+            valid = false;
+            const prev = parameters[pName] ?? { result: "VALID", evaluatedConstraints: [], required: action.parameters[pName]?.required ?? false };
+            parameters[pName] = {
+              ...prev,
+              result: "INVALID",
+              evaluatedConstraints: [...(prev.evaluatedConstraints ?? []), ...errs],
+            };
+          }
+        }
+      }
+    }
+
     return {
-      validation: { result: valid ? "VALID" : "INVALID", submissionCriteria: [], parameters },
+      validation: { result: valid ? "VALID" : "INVALID", submissionCriteria, parameters },
       planned,
     };
   }
@@ -931,6 +1364,8 @@ export class InProcessFoundryHost {
       const a = parts[3];
       const b = parts[4];
       const c = parts[5];
+      const d = parts[6];
+      const e = parts[7];
 
       if (collection === undefined && method === "GET") {
         return jsonRes(200, {
@@ -954,11 +1389,48 @@ export class InProcessFoundryHost {
           actionTypes: Object.fromEntries(
             Object.values(this.model.actionTypes).map((act) => [act.apiName, this.actionTypeWire(act)]),
           ),
-          queryTypes: {},
-          interfaceTypes: {},
-          sharedPropertyTypeMapping: {},
+          queryTypes: Object.fromEntries(
+            [...this.queries.values()].map((q) => [q.metadata.apiName, this.queryTypeWire(q)]),
+          ),
+          interfaceTypes: Object.fromEntries(
+            Object.values(this.model.interfaceTypes).map((iface) => [iface.apiName, this.interfaceTypeWire(iface)]),
+          ),
+          sharedPropertyTypeMapping: Object.fromEntries(
+            Object.values(this.model.sharedPropertyTypes).map((spt) => [
+              spt.apiName,
+              {
+                rid: `ri.ontology.yataverse.shared-property-type.${this.model.id}.${spt.apiName}`,
+                apiName: spt.apiName,
+                displayName: spt.displayName,
+                description: spt.description,
+                dataType: spt.dataType,
+              },
+            ]),
+          ),
           valueTypes: {},
         });
+      }
+      if (collection === "interfaceTypes" && method === "GET") {
+        if (!a) {
+          return jsonRes(200, {
+            data: Object.values(this.model.interfaceTypes).map((iface) => this.interfaceTypeWire(iface)),
+          });
+        }
+        const iface = this.model.interfaceTypes[a];
+        if (!iface) {
+          return jsonRes(404, { errorCode: "NOT_FOUND", errorName: "InterfaceTypeNotFound", parameters: { interfaceType: a } });
+        }
+        return jsonRes(200, this.interfaceTypeWire(iface));
+      }
+      if (collection === "queryTypes" && method === "GET") {
+        if (!a) {
+          return jsonRes(200, { data: [...this.queries.values()].map((q) => this.queryTypeWire(q)) });
+        }
+        const query = this.queries.get(a);
+        if (!query) {
+          return jsonRes(404, { errorCode: "NOT_FOUND", errorName: "QueryNotFound", parameters: { queryApiName: a } });
+        }
+        return jsonRes(200, this.queryTypeWire(query));
       }
       if (collection === "objectTypes" && method === "GET") {
         if (!a) {
@@ -994,6 +1466,46 @@ export class InProcessFoundryHost {
       const rawBody = init?.body ? (typeof init.body === "string" ? init.body : new TextDecoder().decode(init.body as ArrayBuffer)) : "";
       const body = rawBody ? (JSON.parse(rawBody) as Json) : {};
 
+      if (collection === "interfaces" && a) {
+        const iface = this.model.interfaceTypes[a];
+        if (!iface) {
+          return jsonRes(404, { errorCode: "NOT_FOUND", errorName: "InterfaceTypeNotFound", parameters: { interfaceType: a } });
+        }
+        const mappings = this.interfaceToObjectTypeMappingsFor(a);
+        if (method === "GET" && (!b || b === "objects")) {
+          const hits = this.evaluateObjectSet({ type: "interfaceBase", interfaceType: a });
+          const selectParam = url.searchParams.getAll("select");
+          const select = selectParam.length > 0 ? selectParam : undefined;
+          const pageSizeParam = url.searchParams.get("pageSize");
+          const pageTokenParam = url.searchParams.get("pageToken") ?? undefined;
+          const { page, nextPageToken, totalCount } = this.sortAndPaginate(
+            hits,
+            undefined,
+            pageSizeParam ? Number(pageSizeParam) : undefined,
+            pageTokenParam,
+            a,
+          );
+          return jsonRes(200, {
+            data: page.map((h) => this.wireObject(h.type, h.row, select, url.searchParams.get("excludeRid") === "true", true)),
+            totalCount,
+            ...(nextPageToken ? { nextPageToken } : {}),
+            ...mappings,
+          });
+        }
+        if (method === "POST" && (b === "search" || b === "objects")) {
+          const baseSet = { type: "interfaceBase", interfaceType: a };
+          const hits = this.evaluateObjectSet(body.where ? { type: "filter", objectSet: baseSet, where: body.where } : baseSet, a);
+          const select = Array.isArray(body.select) && body.select.length > 0 ? body.select : undefined;
+          const { page, nextPageToken, totalCount } = this.sortAndPaginate(hits, body.orderBy, body.pageSize, body.pageToken, a);
+          return jsonRes(200, {
+            data: page.map((h) => this.wireObject(h.type, h.row, select, body.excludeRid === true, true)),
+            totalCount,
+            ...(nextPageToken ? { nextPageToken } : {}),
+            ...mappings,
+          });
+        }
+      }
+
       if (collection === "objects" && a) {
         const ot = this.model.objectTypes[a];
         if (!ot) return jsonRes(404, { errorCode: "NOT_FOUND", errorName: "ObjectTypeNotFound", parameters: { objectType: a } });
@@ -1006,27 +1518,105 @@ export class InProcessFoundryHost {
           if (!row) return jsonRes(404, { errorCode: "NOT_FOUND", errorName: "ObjectNotFound", parameters: { primaryKey: b } });
           return jsonRes(200, this.wireObject(a, row));
         }
+        if (method === "GET" && b && c === "links" && d) {
+          const sourceRow = this.readRow(a, b);
+          if (!sourceRow) return jsonRes(404, { errorCode: "NOT_FOUND", errorName: "ObjectNotFound", parameters: { primaryKey: b } });
+          const link = this.model.links.find((l) => l.sourceType === a && l.apiName === d);
+          if (!link) return jsonRes(404, { errorCode: "NOT_FOUND", errorName: "LinkTypeNotFound", parameters: { linkType: d } });
+          const fkVal = sourceRow[link.sourceKey];
+          const targetRows = fkVal === undefined
+            ? []
+            : this.readAllRows(link.targetType).filter((candidate) => candidate[link.targetKey] === fkVal);
+          if (e) {
+            const targetOt = this.model.objectTypes[link.targetType];
+            const found = targetRows.find((r) => String(r[targetOt.primaryKey]) === e);
+            if (!found) return jsonRes(404, { errorCode: "NOT_FOUND", errorName: "LinkedObjectNotFound", parameters: { linkedObjectPrimaryKey: e } });
+            return jsonRes(200, this.wireObject(link.targetType, found));
+          }
+          const hits = targetRows.map((row) => ({ type: link.targetType, row }));
+          const pageSizeParam = url.searchParams.get("pageSize");
+          const pageTokenParam = url.searchParams.get("pageToken") ?? undefined;
+          const { page, nextPageToken, totalCount } = this.sortAndPaginate(
+            hits,
+            undefined,
+            pageSizeParam ? Number(pageSizeParam) : undefined,
+            pageTokenParam,
+          );
+          return jsonRes(200, {
+            data: page.map((h) => this.wireObject(h.type, h.row, undefined, url.searchParams.get("excludeRid") === "true")),
+            totalCount,
+            ...(nextPageToken ? { nextPageToken } : {}),
+          });
+        }
         if (method === "POST" && b === "search") {
           const hits = this.evaluateObjectSet(
             body.where ? { type: "filter", objectSet: { type: "base", objectType: a }, where: body.where } : { type: "base", objectType: a },
           );
-          const select = Array.isArray(body.select) ? body.select : undefined;
+          const select = Array.isArray(body.select) && body.select.length > 0 ? body.select : undefined;
+          const { page, nextPageToken, totalCount } = this.sortAndPaginate(hits, body.orderBy, body.pageSize, body.pageToken);
           return jsonRes(200, {
-            data: hits.map((h) => this.wireObject(h.type, h.row, select, body.excludeRid === true)),
-            totalCount: String(hits.length),
+            data: page.map((h) => this.wireObject(h.type, h.row, select, body.excludeRid === true)),
+            totalCount,
+            ...(nextPageToken ? { nextPageToken } : {}),
           });
         }
       }
 
       if (collection === "objectSets" && method === "POST") {
         if (a === "loadObjects" || a === "loadObjectsMultipleObjectTypes" || a === "loadObjectsOrInterfaces") {
-          const hits = this.evaluateObjectSet(body.objectSet);
-          const select = Array.isArray(body.select) ? body.select : undefined;
+          const ifaceScope = this.extractInterfaceScope(body.objectSet);
+          const hits = this.evaluateObjectSet(body.objectSet, ifaceScope);
+          const selectFromV2: string[] = Array.isArray(body.selectV2)
+            ? body.selectV2
+              .map((entry: Json) => (typeof entry?.apiName === "string" ? entry.apiName : entry?.propertyIdentifier?.apiName))
+              .filter((x: unknown): x is string => typeof x === "string")
+            : [];
+          const select = Array.isArray(body.select) && body.select.length > 0
+            ? body.select
+            : selectFromV2.length > 0
+              ? selectFromV2
+              : undefined;
+          const { page, nextPageToken, totalCount } = this.sortAndPaginate(hits, body.orderBy, body.pageSize, body.pageToken, ifaceScope);
+          const mappings = this.interfaceToObjectTypeMappingsFor(ifaceScope);
           return jsonRes(200, {
-            data: hits.map((h) => this.wireObject(h.type, h.row, select, body.excludeRid === true)),
-            totalCount: String(hits.length),
-            ...(a !== "loadObjects" ? { interfaceToObjectTypeMappings: {}, interfaceToObjectTypeMappingsV2: {} } : {}),
+            data: page.map((h) => {
+              const mappedSelect = select && ifaceScope
+                ? select.map((prop: string) => this.resolvePropertyField(h.type, prop, ifaceScope))
+                : select;
+              return this.wireObject(h.type, h.row, mappedSelect, body.excludeRid === true);
+            }),
+            totalCount,
+            ...(nextPageToken ? { nextPageToken } : {}),
+            ...(a !== "loadObjects" ? mappings : {}),
           });
+        }
+        if (a === "loadLinks") {
+          const sourceHits = this.evaluateObjectSet(body.objectSet);
+          const requestedLinks: string[] = Array.isArray(body.links) ? body.links : [];
+          const data = sourceHits.map((hit) => {
+            const sourceOt = this.model.objectTypes[hit.type];
+            const linkedObjects: Array<{ targetObject: { __apiName: string; __primaryKey: unknown }; linkType: string }> = [];
+            for (const linkName of requestedLinks) {
+              const link = this.model.links.find((l) => l.sourceType === hit.type && l.apiName === linkName);
+              if (!link) continue;
+              const fkVal = hit.row[link.sourceKey];
+              if (fkVal === undefined) continue;
+              const targetOt = this.model.objectTypes[link.targetType];
+              for (const candidate of this.readAllRows(link.targetType)) {
+                if (candidate[link.targetKey] === fkVal) {
+                  linkedObjects.push({
+                    targetObject: { __apiName: link.targetType, __primaryKey: candidate[targetOt.primaryKey] },
+                    linkType: linkName,
+                  });
+                }
+              }
+            }
+            return {
+              sourceObject: { __apiName: hit.type, __primaryKey: hit.row[sourceOt.primaryKey] },
+              linkedObjects,
+            };
+          });
+          return jsonRes(200, { data });
         }
         if (a === "aggregate") {
           const hits = this.evaluateObjectSet(body.objectSet);
@@ -1034,43 +1624,102 @@ export class InProcessFoundryHost {
         }
       }
 
+      if (collection === "queries" && method === "POST" && a && b === "execute") {
+        const query = this.queries.get(a);
+        if (!query) {
+          return jsonRes(404, { errorCode: "NOT_FOUND", errorName: "QueryNotFound", parameters: { queryApiName: a } });
+        }
+        const params = (body.parameters ?? {}) as Json;
+        this.guard?.(params, `query:${a}`);
+        for (const [pName, pDef] of Object.entries(query.metadata.parameters)) {
+          if (pDef.required && (params[pName] === undefined || params[pName] === null)) {
+            throw new InProcessFoundryError("INVALID_ARGUMENT", `Missing required query parameter ${pName}`, 400);
+          }
+        }
+        const value = await query.execute(params, this);
+        return jsonRes(200, { value });
+      }
+
       if (collection === "actions" && method === "POST" && a && b === "apply") {
         const action = this.resolveAction(a);
         if (!action) return jsonRes(404, { errorCode: "NOT_FOUND", errorName: "ActionTypeNotFound", parameters: { actionType: a } });
         return await this.exclusive(async () => {
-        const { validation, planned } = this.validateAndPlan(action, body.parameters ?? {});
-        if (validation.result === "INVALID" || body.options?.mode === "VALIDATE_ONLY") {
-          return jsonRes(200, { validation });
-        }
-        // Seal everything first; only then assign commit order and apply, so a failure changes nothing.
-        const sealed = [];
-        for (const p of planned) sealed.push({ ...p, slot: this.slotKey(p.objectType, p.pk), ...(await this.sealRow(p.objectType, p.pk, p.row)) });
-        const staged = sealed.map((item) => {
-          this.commitSeq += 1;
-          this.headCid = sha256Hex(`${this.headCid}:${item.cid}:${this.commitSeq}`);
-          const entry: CommittedEnvelopeEntry = { cid: item.cid, envelope: item.envelope, recordKind: item.objectType, logicalId: item.pk, seq: this.commitSeq };
-          const replaced = this.entries.get(item.slot);
-          if (replaced) this.usedNonces.delete(replaced.envelope.nonceHex);
-          this.entries.set(item.slot, entry);
-          this.rows.set(item.slot, structuredClone(item.row));
-          return { type: item.type, objectType: item.objectType, pk: item.pk };
-        });
-        if (body.options?.returnEdits === "ALL") {
-          const edits = staged.map((s) => ({ type: s.type, primaryKey: s.pk, objectType: s.objectType }));
-          return jsonRes(200, {
-            validation,
-            edits: {
-              type: "edits",
-              edits,
-              addedObjectCount: edits.filter((e) => e.type === "addObject").length,
-              modifiedObjectsCount: edits.filter((e) => e.type === "modifyObject").length,
-              deletedObjectsCount: 0,
-              addedLinksCount: 0,
-              deletedLinksCount: 0,
-            },
+          const { validation, planned } = this.validateAndPlan(action, body.parameters ?? {});
+          if (validation.result === "INVALID" || body.options?.mode === "VALIDATE_ONLY") {
+            return jsonRes(200, { validation });
+          }
+          // Seal everything first; only then assign commit order and apply, so a failure changes nothing.
+          const sealed = [];
+          for (const p of planned) sealed.push({ ...p, slot: this.slotKey(p.objectType, p.pk), ...(await this.sealRow(p.objectType, p.pk, p.row)) });
+          const staged = sealed.map((item) => {
+            this.commitSeq += 1;
+            this.headCid = sha256Hex(`${this.headCid}:${item.cid}:${this.commitSeq}`);
+            const entry: CommittedEnvelopeEntry = { cid: item.cid, envelope: item.envelope, recordKind: item.objectType, logicalId: item.pk, seq: this.commitSeq };
+            const replaced = this.entries.get(item.slot);
+            if (replaced) this.usedNonces.delete(replaced.envelope.nonceHex);
+            this.entries.set(item.slot, entry);
+            this.rows.set(item.slot, structuredClone(item.row));
+            return { type: item.type, objectType: item.objectType, pk: item.pk };
           });
-        }
-        return jsonRes(200, { validation });
+          const wantsEdits = typeof body.options?.returnEdits === "string" && body.options.returnEdits !== "NONE";
+          if (wantsEdits) {
+            const edits = staged.map((s) => ({ type: s.type, primaryKey: s.pk, objectType: s.objectType }));
+            return jsonRes(200, {
+              validation,
+              edits: {
+                type: "edits",
+                edits,
+                addedObjectCount: edits.filter((e) => e.type === "addObject").length,
+                modifiedObjectsCount: edits.filter((e) => e.type === "modifyObject").length,
+                deletedObjectsCount: 0,
+                addedLinksCount: 0,
+                deletedLinksCount: 0,
+              },
+            });
+          }
+          return jsonRes(200, { validation });
+        });
+      }
+
+      if (collection === "actions" && method === "POST" && a && b === "applyBatch") {
+        const action = this.resolveAction(a);
+        if (!action) return jsonRes(404, { errorCode: "NOT_FOUND", errorName: "ActionTypeNotFound", parameters: { actionType: a } });
+        return await this.exclusive(async () => {
+          const requests: Array<{ parameters?: Json }> = Array.isArray(body.requests) ? body.requests : [];
+          const allEdits: Array<{ type: "addObject" | "modifyObject"; primaryKey: string; objectType: string }> = [];
+          for (const req of requests) {
+            const { validation, planned } = this.validateAndPlan(action, req.parameters ?? {});
+            if (validation.result === "INVALID") {
+              throw new InProcessFoundryError("ACTION_VALIDATION_FAILED", `Batch action ${action.apiName} validation failed`, 400);
+            }
+            const sealed = [];
+            for (const p of planned) sealed.push({ ...p, slot: this.slotKey(p.objectType, p.pk), ...(await this.sealRow(p.objectType, p.pk, p.row)) });
+            for (const item of sealed) {
+              this.commitSeq += 1;
+              this.headCid = sha256Hex(`${this.headCid}:${item.cid}:${this.commitSeq}`);
+              const entry: CommittedEnvelopeEntry = { cid: item.cid, envelope: item.envelope, recordKind: item.objectType, logicalId: item.pk, seq: this.commitSeq };
+              const replaced = this.entries.get(item.slot);
+              if (replaced) this.usedNonces.delete(replaced.envelope.nonceHex);
+              this.entries.set(item.slot, entry);
+              this.rows.set(item.slot, structuredClone(item.row));
+              allEdits.push({ type: item.type, primaryKey: item.pk, objectType: item.objectType });
+            }
+          }
+          const wantsEdits = typeof body.options?.returnEdits === "string" && body.options.returnEdits !== "NONE";
+          if (wantsEdits) {
+            return jsonRes(200, {
+              edits: {
+                type: "edits",
+                edits: allEdits,
+                addedObjectCount: allEdits.filter((e) => e.type === "addObject").length,
+                modifiedObjectsCount: allEdits.filter((e) => e.type === "modifyObject").length,
+                deletedObjectsCount: 0,
+                addedLinksCount: 0,
+                deletedLinksCount: 0,
+              },
+            });
+          }
+          return jsonRes(200, {});
         });
       }
 
