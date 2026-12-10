@@ -10,7 +10,8 @@
   "type": "module",
   "bin": {
     "itonami-app": "./dist/bin/itonami-app.js",
-    "itonami-uiux-eval": "./dist/bin/itonami-uiux-eval.js"
+    "itonami-uiux-eval": "./dist/bin/itonami-uiux-eval.js",
+    "itonami-work-control": "./dist/bin/itonami-work-control.js"
   },
   "exports": {
     "./build": "./dist/scripts/build.js",
@@ -42,6 +43,10 @@
     "./uiux-eval": {
       "types": "./dist/src/uiux-eval/index.d.ts",
       "default": "./dist/src/uiux-eval/index.js"
+    },
+    "./work-control": {
+      "types": "./dist/src/work-control/index.d.ts",
+      "default": "./dist/src/work-control/index.js"
     }
   },
   "files": [
@@ -53,6 +58,7 @@
     "dist/ontology/",
     "dist/.generated/sdk/",
     "dist/.generated/uiux-eval-sdk/",
+    "dist/.generated/work-control-sdk/",
     "scripts/trusted-page-v1-existing.txt",
     "src/",
     "vendor/",
