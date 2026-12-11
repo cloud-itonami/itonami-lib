@@ -69,12 +69,166 @@ const ACTIVE_OSDK_REACT_HOOKS = [
   "useOsdkFunctions",
 ] as const;
 
+const TEST_FILE_PATTERN = /(?:^|\/)__tests__\/|\.(?:test|spec)\.[^./]+$/i;
 const DISALLOWED_DDS_PATTERN = /\b(jp[-_]go[-_]dds|jpGoDigitalDesignSystem|dds\.css|dds\.lock|dads-[a-z0-9_-]+|dds-ext-[a-z0-9_-]+)\b/i;
 const FIGMA_FIRST_BLOCKER_PATTERN = /\b(figma[-_]first[-_]blocker|figma[-_]blocker|figmaFirstBlocker|BLOCKER_FIGMA)\b/i;
-const NATIVE_DIALOG_PATTERN = /(?:^|[^\w$.])(?:(?:window|globalThis|self)\s*\.\s*)?(alert|confirm|prompt)\s*\(/;
+const EXPLICIT_GLOBAL_DIALOG_PATTERN = /(?:^|[^\w$.])(?:window|globalThis|self)\s*\??\.\s*(alert|confirm|prompt)\s*\(/;
+const DIALOG_CALL_CANDIDATE_PATTERN = /\b(alert|confirm|prompt)\s*\(/g;
+const DECLARATION_MODIFIER_LINE_PATTERN = /^(?:(?:export|default|async|public|private|protected|readonly|static|override|abstract|declare|get|set)\s+)*\*?$/;
+const FOUNDRY_V2_ROUTE_PATTERN = /\/api\/v2\/ontologies\b/;
+const FOUNDRY_V2_ENGINE_RESPONSE_PATTERN =
+  /\bResponse\s*\.\s*json\s*\(|\bnew\s+Response\s*\(|\bcreateServer\s*\(|\b(?:res|reply)\s*\.\s*(?:end|send|writeHead)\s*\(|\b(?:res|reply|c)\s*\.\s*json\s*\(\s*[^)\s]/;
 const RAW_BYPASS_PATTERN = /\bengine\s*\.\s*getRows\s*\(|\bclient\s*\([^)]*\)\s*(?:\.[a-zA-Z0-9_]+\([^)]*\))*\s*\.\s*(?:fetchPage|fetchPageWithErrors|fetchOne|applyAction|batchApplyAction)\s*\(/;
 const ROOT_COMPONENTS_IMPORT_PATTERN = /(?:from\s+|import\s*\(\s*)["']@osdk\/react-components["']/;
 const DANGEROUS_HTML_PATTERN = /\bdangerouslySetInnerHTML\b|\.\s*innerHTML\s*=/;
+
+function maskQuotedStringsPreserveLines(code: string): string {
+  let out = "";
+  let i = 0;
+  let quote: "'" | '"' | null = null;
+  while (i < code.length) {
+    const ch = code[i];
+    const next = code[i + 1];
+    if (quote) {
+      if (ch === "\\" && next !== undefined) {
+        out += next === "\n" ? " \n" : "  ";
+        i += 2;
+        continue;
+      }
+      if (ch === quote) {
+        out += ch;
+        quote = null;
+        i += 1;
+        continue;
+      }
+      out += ch === "\n" ? "\n" : " ";
+      i += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+function addParamDialogNames(paramList: string, out: Set<string>): void {
+  const destructuredRe = /:\s*(alert|confirm|prompt)\b/g;
+  for (const m of paramList.matchAll(destructuredRe)) {
+    out.add(m[1]);
+  }
+  const bindingRe = /(?:^|[,{])\s*(?:\.\.\.)?\s*(alert|confirm|prompt)\s*(?=[,}=?:]|$)/g;
+  for (const m of paramList.matchAll(bindingRe)) {
+    out.add(m[1]);
+  }
+}
+
+function collectShadowedDialogNames(maskedCode: string): Set<string> {
+  const shadowed = new Set<string>();
+
+  for (const m of maskedCode.matchAll(/\bfunction\s*\*?\s*(alert|confirm|prompt)\s*(?:<[^>]*>)?\s*\(/g)) {
+    shadowed.add(m[1]);
+  }
+  for (const m of maskedCode.matchAll(/\b(?:const|let|var)\s+(alert|confirm|prompt)\b/g)) {
+    shadowed.add(m[1]);
+  }
+  for (const m of maskedCode.matchAll(/\b(?:const|let|var)\s*\{([^}]*)\}\s*=/g)) {
+    addParamDialogNames(m[1], shadowed);
+  }
+  for (const m of maskedCode.matchAll(/\bimport\s+(alert|confirm|prompt)\b/g)) {
+    shadowed.add(m[1]);
+  }
+  for (const m of maskedCode.matchAll(/\bimport\s*(?:type\s+)?(?:\*\s+as\s+(alert|confirm|prompt)\b|\{([^}]*)\})/g)) {
+    if (m[1]) shadowed.add(m[1]);
+    if (m[2]) {
+      for (const spec of m[2].matchAll(/(?:^|,)\s*(?:[A-Za-z0-9_$]+\s+as\s+)?(alert|confirm|prompt)(?=\s*(?:,|$))/g)) {
+        shadowed.add(spec[1]);
+      }
+    }
+  }
+  for (const m of maskedCode.matchAll(/\bfunction(?:\s+[A-Za-z0-9_$]*)?\s*(?:<[^>]*>)?\s*\(([^)]*)\)/g)) {
+    addParamDialogNames(m[1], shadowed);
+  }
+  for (const m of maskedCode.matchAll(/(?:^|[^\w$.])(?:async\s+)?\(([^)]*)\)\s*(?::[^=]+)?=>/g)) {
+    addParamDialogNames(m[1], shadowed);
+  }
+  for (const m of maskedCode.matchAll(/(?:^|[^\w$.])(?:async\s+)?(alert|confirm|prompt)\s*=>/g)) {
+    shadowed.add(m[1]);
+  }
+
+  return shadowed;
+}
+
+function findMatchingParenIndex(line: string, openParenIdx: number): number {
+  let depth = 0;
+  for (let i = openParenIdx; i < line.length; i += 1) {
+    if (line[i] === "(") depth += 1;
+    else if (line[i] === ")") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function hasNativeDialogCallOnLine(maskedLine: string, shadowedNames: ReadonlySet<string>): boolean {
+  if (EXPLICIT_GLOBAL_DIALOG_PATTERN.test(maskedLine)) {
+    return true;
+  }
+
+  DIALOG_CALL_CANDIDATE_PATTERN.lastIndex = 0;
+  for (const match of maskedLine.matchAll(DIALOG_CALL_CANDIDATE_PATTERN)) {
+    const dialogName = match[1];
+    const matchIndex = match.index ?? 0;
+    const before = maskedLine.slice(0, matchIndex);
+
+    // Skip method calls on local objects (e.g. `dialog.confirm(...)`, `this.confirm(...)`, `ui?.alert(...)`).
+    if (/(?:\?\.|\.)\s*$/.test(before)) continue;
+    // Skip function declarations (e.g. `function confirm(...)`).
+    if (/\bfunction\s*\*?\s*$/.test(before)) continue;
+
+    // Skip class/object/interface method declarations and signatures.
+    const trimmedBefore = before.trim();
+    const openParenIdx = maskedLine.indexOf("(", matchIndex + dialogName.length);
+    const closeParenIdx = openParenIdx >= 0 ? findMatchingParenIndex(maskedLine, openParenIdx) : -1;
+    const afterParen = closeParenIdx >= 0 ? maskedLine.slice(closeParenIdx + 1) : "";
+
+    if (
+      /\b(?:async|public|private|protected|readonly|static|override|abstract|declare|get|set)\s+\*?$/.test(before) ||
+      (trimmedBefore.length > 0 && DECLARATION_MODIFIER_LINE_PATTERN.test(trimmedBefore))
+    ) {
+      continue;
+    }
+    if (trimmedBefore === "" || /[{,]$/.test(trimmedBefore)) {
+      if (/^\s*(?::\s*[^;?]+)?\{/.test(afterParen) || /^\s*:\s*[^?]+;/.test(afterParen)) {
+        continue;
+      }
+    }
+
+    // Skip calls to locally declared / imported / parameter-shadowed helpers.
+    if (shadowedNames.has(dialogName)) continue;
+
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Determine whether a source file implements a local Foundry v2 HTTP/mock engine
+ * rather than a `@osdk/client` consumer adapter (such as `osdk/client.mts`).
+ */
+export function isLocalFoundryV2EngineFile(cleanedCode: string, relFilePath: string): boolean {
+  if (TEST_FILE_PATTERN.test(relFilePath)) return false;
+  if (/\bInProcessFoundryHost\b/.test(cleanedCode)) return false;
+  if (!FOUNDRY_V2_ROUTE_PATTERN.test(cleanedCode)) return false;
+  return FOUNDRY_V2_ENGINE_RESPONSE_PATTERN.test(cleanedCode);
+}
 
 function stripCommentsPreserveLines(code: string): string {
   // Replace block and line comments with spaces while keeping newlines intact for accurate line numbers.
@@ -263,10 +417,14 @@ export function analyzeAppDirectory(appDir: string, options: AnalyzeAppOptions =
     const isCss = CSS_EXT.test(ext);
     if (isComponent) anyTsxFile = true;
 
+    const isTestFile = TEST_FILE_PATTERN.test(rel);
     const cleaned = isCode || isCss ? stripCommentsPreserveLines(raw) : raw;
+    const maskedCode = isCode ? maskQuotedStringsPreserveLines(cleaned) : cleaned;
+    const shadowedDialogNames = isCode ? collectShadowedDialogNames(maskedCode) : new Set<string>();
     const lines = cleaned.split("\n");
+    const maskedLines = maskedCode.split("\n");
 
-    if (DISALLOWED_DDS_PATTERN.test(basename(file))) {
+    if (!isTestFile && DISALLOWED_DDS_PATTERN.test(basename(file))) {
       findings.push(makeFinding("no-jp-go-dds", rel, 1, `Disallowed design-system filename: ${rel}`, rel));
     }
 
@@ -292,8 +450,8 @@ export function analyzeAppDirectory(appDir: string, options: AnalyzeAppOptions =
         }
       }
 
-      // Local Foundry v2 mock/host contract check
-      const servesFoundryV2 = /\/api\/v2\/ontologies\b/.test(cleaned) && !/\bInProcessFoundryHost\b/.test(cleaned);
+      // Local Foundry v2 mock/host engine contract check (excludes @osdk/client consumer adapters and tests)
+      const servesFoundryV2 = isLocalFoundryV2EngineFile(cleaned, rel);
       if (servesFoundryV2) {
         const hasFullMetadata = /\bfullMetadata\b/.test(cleaned);
         const hasEdits = /\bedits\b/.test(cleaned);
@@ -323,7 +481,8 @@ export function analyzeAppDirectory(appDir: string, options: AnalyzeAppOptions =
 
     lines.forEach((line, idx) => {
       const lineNumber = idx + 1;
-      if (DISALLOWED_DDS_PATTERN.test(line)) {
+      const maskedLine = maskedLines[idx] ?? line;
+      if (!isTestFile && DISALLOWED_DDS_PATTERN.test(line)) {
         findings.push(
           makeFinding("no-jp-go-dds", rel, lineNumber, `Disallowed jp-go-dds / DADS reference in ${rel}`, line),
         );
@@ -339,7 +498,7 @@ export function analyzeAppDirectory(appDir: string, options: AnalyzeAppOptions =
             makeFinding("no-dangerously-set-inner-html", rel, lineNumber, `Unsafe HTML injection sink in ${rel}`, line),
           );
         }
-        if (NATIVE_DIALOG_PATTERN.test(line)) {
+        if (hasNativeDialogCallOnLine(maskedLine, shadowedDialogNames)) {
           findings.push(
             makeFinding("no-native-dialog", rel, lineNumber, `Native dialog API call in ${rel}`, line),
           );

@@ -9,6 +9,7 @@ export interface ParsedUiuxEvalCliArgs {
   surfaceKind: "web" | "tauri-desktop" | "tauri-android" | "template" | "guest";
   commitSha: string;
   url?: string;
+  chromePath?: string;
   json: boolean;
   strict: boolean;
 }
@@ -20,6 +21,7 @@ export function parseUiuxEvalArgs(argv: readonly string[]): ParsedUiuxEvalCliArg
   let surfaceKind: ParsedUiuxEvalCliArgs["surfaceKind"] = "web";
   let commitSha = "HEAD";
   let url: string | undefined;
+  let chromePath: string | undefined;
   let json = false;
   let strict = false;
 
@@ -40,6 +42,18 @@ export function parseUiuxEvalArgs(argv: readonly string[]): ParsedUiuxEvalCliArg
       commitSha = argv[++i] ?? "HEAD";
     } else if (arg === "--url") {
       url = argv[++i];
+    } else if (arg === "--chrome-path") {
+      const val = argv[++i];
+      if (!val || val.startsWith("-")) {
+        throw new Error("Missing value for --chrome-path");
+      }
+      chromePath = val;
+    } else if (arg.startsWith("--chrome-path=")) {
+      const val = arg.slice("--chrome-path=".length);
+      if (!val) {
+        throw new Error("Missing value for --chrome-path");
+      }
+      chromePath = val;
     } else if (arg === "--json") {
       json = true;
     } else if (arg === "--strict") {
@@ -60,6 +74,7 @@ export function parseUiuxEvalArgs(argv: readonly string[]): ParsedUiuxEvalCliArg
     surfaceKind,
     commitSha,
     url,
+    chromePath,
     json,
     strict,
   };
@@ -70,6 +85,7 @@ export async function runUiuxEvalCli(
   io: {
     stdout?: (line: string) => void;
     adapter?: RuntimePageAdapter;
+    playwrightModule?: { chromium: { launch: (opts?: Record<string, unknown>) => Promise<any> } };
   } = {},
 ): Promise<number> {
   const out = io.stdout ?? ((line: string) => console.log(line));
@@ -78,7 +94,11 @@ export async function runUiuxEvalCli(
   let runtimeAdapter: RuntimePageAdapter | undefined = io.adapter;
   let ownsAdapter = false;
   if (parsed.url && !runtimeAdapter) {
-    runtimeAdapter = await createPlaywrightAdapter();
+    runtimeAdapter = await createPlaywrightAdapter({
+      ...(parsed.chromePath ? { executablePath: parsed.chromePath } : {}),
+      ...(io.playwrightModule ? { playwrightModule: io.playwrightModule } : {}),
+      searchDirs: [parsed.appDir],
+    });
     ownsAdapter = true;
   }
 
