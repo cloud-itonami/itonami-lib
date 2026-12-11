@@ -113,6 +113,8 @@ const AWAI_VM_PLANE_STATUSES = [
   "stopped",
   "degraded",
 ] as const;
+const VM_DAPP_DEBUG_DISPLAY_MODES = ["xvfb-novnc", "xvfb-headless"] as const;
+const VM_DAPP_DEBUG_STATUSES = ["pass", "warn", "fail"] as const;
 
 // ============================================================================
 // 1. Shared Property Types (SPTs)
@@ -1488,5 +1490,58 @@ export const registerAwaiVmExecutionPlane = defineCreateOrModifyObjectAction({
     virtualDisplayEnabled: { required: true },
     persistentBrowserSessionsEnabled: { required: true },
     status: { required: true, allowedValues: oneOf(...AWAI_VM_PLANE_STATUSES) },
+  },
+});
+
+// ============================================================================
+// 8. Cross-dApp Awai VM Debug & Verification OSDK Contract (1 Object Type, 1 Action)
+// ============================================================================
+
+export const vmDappDebugRun = defineObject({
+  apiName: "VmDappDebugRun",
+  displayName: "VM dApp Debug Run",
+  pluralDisplayName: "VM dApp Debug Runs",
+  primaryKeyPropertyApiName: "runId",
+  titlePropertyApiName: "dappId",
+  properties: {
+    runId: { type: "string", displayName: "Run ID" },
+    dappId: { type: "string", displayName: "dApp ID" },
+    repoSlug: { type: "string", displayName: "Repository Slug" },
+    executionPlane: { type: "string", displayName: "Execution Plane" },
+    displayMode: { type: "string", displayName: "Display Mode" },
+    viewport: { type: "string", displayName: "Viewport" },
+    status: { type: "string", displayName: "Status" },
+    consoleErrorCount: { type: "integer", displayName: "Console Error Count" },
+    pageErrorCount: { type: "integer", displayName: "Page Error Count" },
+    failedRequestCount: { type: "integer", displayName: "Failed Request Count" },
+    horizontalOverflowPx: { type: "double", displayName: "Horizontal Overflow (px)" },
+    macosTccPrompts: { type: "integer", displayName: "macOS TCC Prompts" },
+    screenshotRef: { type: "string", displayName: "Screenshot Ref" },
+    capturedAt: { type: "timestamp", displayName: "Captured At" },
+  },
+});
+
+export const recordVmDappDebugRun = defineCreateObjectAction({
+  objectType: vmDappDebugRun,
+  apiName: "record-vm-dapp-debug-run",
+  displayName: "Record VM dApp Debug Run",
+  description:
+    "Record a cross-dApp Awai VM debug & verification run with fail-closed enforcement of executionPlane='awai-vm-linux', macosTccPrompts=0, and owned-org repoSlug.",
+  primaryKeyOption: "userInput",
+  parameterConfiguration: {
+    runId: { required: true },
+    dappId: { required: true },
+    repoSlug: { required: true },
+    executionPlane: { required: true, allowedValues: oneOf("awai-vm-linux") },
+    displayMode: { required: true, allowedValues: oneOf(...VM_DAPP_DEBUG_DISPLAY_MODES) },
+    viewport: { required: true },
+    status: { required: true, allowedValues: oneOf(...VM_DAPP_DEBUG_STATUSES) },
+    consoleErrorCount: { required: true },
+    pageErrorCount: { required: true },
+    failedRequestCount: { required: true },
+    horizontalOverflowPx: { required: true },
+    macosTccPrompts: { required: true },
+    screenshotRef: { required: false },
+    capturedAt: { required: true },
   },
 });

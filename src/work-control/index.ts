@@ -25,6 +25,7 @@ export {
   StageEstimateBaseline,
   StageTransition,
   TocConstraintDrum,
+  VmDappDebugRun,
   WorkControlledEntity,
   WorkItem,
   WorkerProfile,
@@ -41,12 +42,14 @@ export {
   evaluateExecutionPlaneCompliance,
   evaluatePrAutonomy,
   evaluateTocDrumAndBuffers,
+  evaluateVmDappDebugHealth,
   evaluateWorktreeGc,
   executeDeployStage,
   rebalanceTocDrum,
   recordDeliveryStageRun,
   recordRoutingDecision,
   recordStageTransition,
+  recordVmDappDebugRun,
   recordWorktreeAction,
   registerAwaiVmExecutionPlane,
   registerComputeNode,
@@ -62,6 +65,7 @@ export { WORK_CONTROL_ONTOLOGY_IR_JSON } from "../../.generated/work-control-sdk
 export { WORK_CONTROL_QUERY_TYPES } from "../../ontology/work-control-queries.ts";
 
 export * from "./awai-vm-policy.ts";
+export * from "./vm-dapp-debug.ts";
 export * from "./estimator.ts";
 export * from "./toc-dbr.ts";
 export * from "./dijkstra.ts";

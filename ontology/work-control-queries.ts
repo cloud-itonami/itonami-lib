@@ -455,4 +455,42 @@ export const WORK_CONTROL_QUERY_TYPES: Record<string, WireQueryType> = {
     ]),
     typeReferences: {},
   },
+
+  evaluateVmDappDebugHealth: {
+    apiName: "evaluateVmDappDebugHealth",
+    displayName: "Evaluate VM dApp Debug Health",
+    description:
+      "Summarize cross-dApp Awai VM debug & verification readiness (totalApps, passingApps, failingApps, totalConsoleErrors, allAwaiVmCompliant) across VmDappDebugRun records.",
+    rid: "ri.function-registry.yataverse.function.itonami-work-control.evaluateVmDappDebugHealth",
+    version: "1.0.0",
+    parameters: {
+      repoSlug: {
+        description: "Optional owned repository slug filter (e.g. 'cloud-itonami/itonami').",
+        dataType: opt(str()),
+        required: false,
+      },
+      dappId: {
+        description: "Optional dApp identifier filter.",
+        dataType: opt(str()),
+        required: false,
+      },
+    },
+    output: struct([
+      { name: "totalApps", fieldType: int() },
+      { name: "passingApps", fieldType: int() },
+      { name: "warningApps", fieldType: int() },
+      { name: "failingApps", fieldType: int() },
+      { name: "totalRuns", fieldType: int() },
+      { name: "totalConsoleErrors", fieldType: int() },
+      { name: "totalPageErrors", fieldType: int() },
+      { name: "totalFailedRequests", fieldType: int() },
+      { name: "totalMacosTccPrompts", fieldType: int() },
+      { name: "maxHorizontalOverflowPx", fieldType: dbl() },
+      { name: "allAwaiVmCompliant", fieldType: bool() },
+      { name: "nonCompliantRunIds", fieldType: arr(str()) },
+      { name: "failingDappIds", fieldType: arr(str()) },
+      { name: "summary", fieldType: str() },
+    ]),
+    typeReferences: {},
+  },
 };

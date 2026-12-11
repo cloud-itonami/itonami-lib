@@ -36,6 +36,12 @@ import {
   type ExecutionPlaneKind,
 } from "./awai-vm-policy.ts";
 import {
+  summarizeVmDappDebugHealth,
+  validateVmDappDebugRun,
+  type VmDappDebugHealthResult,
+  type VmDappDebugRunInput,
+} from "./vm-dapp-debug.ts";
+import {
   DEFAULT_WORKTREE_CAP,
   computeOrgOsdkMigrationPlan,
   evaluatePrAutonomyPolicy,
@@ -888,6 +894,36 @@ export function queryEvaluateExecutionPlaneCompliance(
   });
 }
 
+function toVmDappDebugRunInput(row: Json): VmDappDebugRunInput {
+  return {
+    runId: String(row.runId ?? ""),
+    dappId: String(row.dappId ?? ""),
+    repoSlug: String(row.repoSlug ?? ""),
+    executionPlane: String(row.executionPlane ?? ""),
+    displayMode: String(row.displayMode ?? ""),
+    viewport: String(row.viewport ?? ""),
+    status: String(row.status ?? ""),
+    consoleErrorCount: Number(row.consoleErrorCount ?? 0),
+    pageErrorCount: Number(row.pageErrorCount ?? 0),
+    failedRequestCount: Number(row.failedRequestCount ?? 0),
+    horizontalOverflowPx: Number(row.horizontalOverflowPx ?? 0),
+    macosTccPrompts: Number(row.macosTccPrompts ?? 0),
+    ...(typeof row.screenshotRef === "string" ? { screenshotRef: row.screenshotRef } : {}),
+    capturedAt: String(row.capturedAt ?? ""),
+  };
+}
+
+export function queryEvaluateVmDappDebugHealth(
+  host: InProcessFoundryHost,
+  options: { repoSlug?: string; dappId?: string } = {},
+): VmDappDebugHealthResult {
+  const runs = host.readAllRows("VmDappDebugRun").map(toVmDappDebugRunInput);
+  return summarizeVmDappDebugHealth(runs, {
+    repoSlug: options.repoSlug,
+    dappId: options.dappId,
+  });
+}
+
 export function createWorkControlQueryHandlers(): Record<string, QueryHandler> {
   return {
     estimateWorkItemStages: {
@@ -980,6 +1016,15 @@ export function createWorkControlQueryHandlers(): Record<string, QueryHandler> {
               ? params.requirePersistentBrowserSessions
               : undefined,
           appleCodesignOnly: typeof params.appleCodesignOnly === "boolean" ? params.appleCodesignOnly : undefined,
+        });
+      },
+    },
+    evaluateVmDappDebugHealth: {
+      metadata: WORK_CONTROL_QUERY_TYPES.evaluateVmDappDebugHealth,
+      execute(params, host) {
+        return queryEvaluateVmDappDebugHealth(host, {
+          repoSlug: typeof params.repoSlug === "string" && params.repoSlug.length > 0 ? params.repoSlug : undefined,
+          dappId: typeof params.dappId === "string" && params.dappId.length > 0 ? params.dappId : undefined,
         });
       },
     },
@@ -2039,6 +2084,85 @@ export function createWorkControlActionValidators(): Record<string, ActionValida
         parameterErrors.coreEndpoint = [{ type: "nonEmptyString", reason: "coreEndpoint must be non-empty" }];
         submissionCriteria.push({
           configuredFailureMessage: "Awai VM coreEndpoint must be non-empty.",
+          result: "INVALID",
+        });
+      }
+
+      if (submissionCriteria.length > 0) return { valid: false, parameterErrors, submissionCriteria };
+      return { valid: true };
+    },
+
+    "record-vm-dapp-debug-run": ({ values, rawParams }) => {
+      const submissionCriteria: Array<{ configuredFailureMessage: string; result: "VALID" | "INVALID" }> = [];
+      const parameterErrors: Record<string, Array<{ type: string; reason?: string }>> = {};
+
+      const runId = String(rawParams.runId ?? values.runId ?? "").trim();
+      if (runId.length === 0) {
+        parameterErrors.runId = [{ type: "nonEmptyString", reason: "runId must be non-empty" }];
+        submissionCriteria.push({ configuredFailureMessage: "runId must be a non-empty string.", result: "INVALID" });
+      }
+
+      const executionPlane = String(rawParams.executionPlane ?? values.executionPlane ?? "");
+      const displayMode = String(rawParams.displayMode ?? values.displayMode ?? "");
+      const status = String(rawParams.status ?? values.status ?? "");
+      const dappId = String(rawParams.dappId ?? values.dappId ?? "");
+      const repoSlug = String(rawParams.repoSlug ?? values.repoSlug ?? "");
+      const viewport = String(rawParams.viewport ?? values.viewport ?? "");
+      const consoleErrorCount = (rawParams.consoleErrorCount ?? values.consoleErrorCount) as number;
+      const pageErrorCount = (rawParams.pageErrorCount ?? values.pageErrorCount) as number;
+      const failedRequestCount = (rawParams.failedRequestCount ?? values.failedRequestCount) as number;
+      const horizontalOverflowPx = (rawParams.horizontalOverflowPx ?? values.horizontalOverflowPx) as number;
+      const macosTccPrompts = (rawParams.macosTccPrompts ?? values.macosTccPrompts) as number;
+      const capturedAt = String(rawParams.capturedAt ?? values.capturedAt ?? "");
+
+      const check = validateVmDappDebugRun({
+        runId,
+        dappId,
+        repoSlug,
+        executionPlane,
+        displayMode,
+        viewport,
+        status,
+        consoleErrorCount,
+        pageErrorCount,
+        failedRequestCount,
+        horizontalOverflowPx,
+        macosTccPrompts,
+        capturedAt,
+      });
+
+      if (!check.ok) {
+        for (const reason of check.reasons) {
+          submissionCriteria.push({
+            configuredFailureMessage: `${check.code}: ${reason}`,
+            result: "INVALID",
+          });
+        }
+        if (check.code === "EXECUTION_PLANE_MUST_BE_AWAI_VM_LINUX") {
+          parameterErrors.executionPlane = [{ type: check.code, reason: check.reasons.join(" ") }];
+        } else if (check.code === "MACOS_TCC_PROMPTS_FORBIDDEN") {
+          parameterErrors.macosTccPrompts = [{ type: check.code, reason: check.reasons.join(" ") }];
+        } else if (check.code === "SCOPE_EXCLUSION_NON_OWNED_REPO") {
+          parameterErrors.repoSlug = [{ type: check.code, reason: check.reasons.join(" ") }];
+        } else if (check.code === "INVALID_DISPLAY_MODE") {
+          parameterErrors.displayMode = [{ type: check.code, reason: check.reasons.join(" ") }];
+        } else if (check.code === "INVALID_DEBUG_STATUS") {
+          parameterErrors.status = [{ type: check.code, reason: check.reasons.join(" ") }];
+        } else if (check.code === "DAPP_ID_REQUIRED") {
+          parameterErrors.dappId = [{ type: check.code, reason: check.reasons.join(" ") }];
+        } else if (check.code === "VIEWPORT_REQUIRED") {
+          parameterErrors.viewport = [{ type: check.code, reason: check.reasons.join(" ") }];
+        } else if (check.code === "INVALID_HORIZONTAL_OVERFLOW") {
+          parameterErrors.horizontalOverflowPx = [{ type: check.code, reason: check.reasons.join(" ") }];
+        } else {
+          parameterErrors.consoleErrorCount = [{ type: check.code, reason: check.reasons.join(" ") }];
+        }
+      }
+
+      if (parseIsoMs(values.capturedAt) === null) {
+        parameterErrors.capturedAt = [{ type: "timestamp", reason: "capturedAt must be a valid ISO-8601 timestamp" }];
+        submissionCriteria.push({
+          configuredFailureMessage: "capturedAt must be a valid ISO-8601 timestamp.",
           result: "INVALID",
         });
       }

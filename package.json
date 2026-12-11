@@ -74,6 +74,7 @@
     "typecheck": "pnpm generate:sdk && tsc --noEmit",
     "build": "pnpm generate:sdk && tsc -p tsconfig.package.json && tsc",
     "prepare": "pnpm run build",
+    "check-public": "node scripts/check-public.ts",
     "test": "pnpm run build && node --test --test-concurrency=1 test/*.test.ts test/action-audit.test.mts && node scripts/check-public.ts"
   },
   "dependencies": {

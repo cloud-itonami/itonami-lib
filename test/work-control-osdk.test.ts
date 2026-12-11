@@ -51,7 +51,7 @@ import {
 const runFile = promisify(execFile);
 const j = (...parts: string[]) => parts.join("");
 
-test("work-control ontology compiles all 17 objects, 2 interfaces, 14 links, 19 actions, and 8 queries (backwards-compatible superset)", async () => {
+test("work-control ontology compiles all 18 objects, 2 interfaces, 14 links, 20 actions, and 9 queries (backwards-compatible superset)", async () => {
   const { ontology } = JSON.parse(
     await readFile(new URL("../.generated/work-control-ontology.json", import.meta.url), "utf8"),
   );
@@ -62,7 +62,7 @@ test("work-control ontology compiles all 17 objects, 2 interfaces, 14 links, 19 
   assert.deepEqual(Object.keys(ontology.interfaceTypes).sort(), ["ConstrainedResource", "WorkControlledEntity"]);
   assert.deepEqual(Object.keys($Interfaces).sort(), ["ConstrainedResource", "WorkControlledEntity"]);
 
-  // 2. 17 canonical PascalCase Object Types (9 original PR #17 + 6 PR #18 + 2 Awai VM policy objects)
+  // 2. 18 canonical PascalCase Object Types (9 original PR #17 + 6 PR #18 + 2 PR #19 + 1 VM dApp debug run)
   const expectedObjects = [
     "AwaiVmExecutionPlaneRecord",
     "AwaiVmExecutionPolicy",
@@ -78,6 +78,7 @@ test("work-control ontology compiles all 17 objects, 2 interfaces, 14 links, 19 
     "StageEstimateBaseline",
     "StageTransition",
     "TocConstraintDrum",
+    "VmDappDebugRun",
     "WorkItem",
     "WorkerProfile",
     "WorktreeControlRecord",
@@ -103,7 +104,7 @@ test("work-control ontology compiles all 17 objects, 2 interfaces, 14 links, 19 
     "worker-runs",
   ]);
 
-  // 4. 8 canonical $Queries (4 original + 3 delivery/worktree/adoption + 1 execution plane compliance)
+  // 4. 9 canonical $Queries (4 original + 3 delivery/worktree/adoption + 1 execution plane compliance + 1 VM dApp debug health)
   assert.deepEqual(Object.keys($Queries).sort(), [
     "computeDijkstraWorkRoute",
     "computeFlowEfficiencyReport",
@@ -112,10 +113,11 @@ test("work-control ontology compiles all 17 objects, 2 interfaces, 14 links, 19 
     "estimateWorkItemStages",
     "evaluateExecutionPlaneCompliance",
     "evaluateTocDrumAndBuffers",
+    "evaluateVmDappDebugHealth",
     "evaluateWorktreeGc",
   ]);
 
-  // 5. All original 7 + 6 delivery + 2 Awai VM domain Actions present
+  // 5. All original 7 + 6 delivery + 2 Awai VM + 1 VM dApp debug domain Actions present
   for (const requiredAction of [
     "estimateAndGateWorkItem",
     "decomposeWorkItem",
@@ -132,6 +134,7 @@ test("work-control ontology compiles all 17 objects, 2 interfaces, 14 links, 19 
     "upsertOrgOsdkAdoption",
     "upsertAwaiVmExecutionPolicy",
     "registerAwaiVmExecutionPlane",
+    "recordVmDappDebugRun",
   ]) {
     assert.ok(requiredAction in $Actions, `missing action ${requiredAction}`);
   }
@@ -162,6 +165,7 @@ test("work-control ontology compiles all 17 objects, 2 interfaces, 14 links, 19 
     "upsert-org-osdk-adoption",
     "upsert-awai-vm-execution-policy",
     "register-awai-vm-execution-plane",
+    "record-vm-dapp-debug-run",
   ]) {
     assert.ok(kebabAction in ontology.actionTypes, `missing IR action ${kebabAction}`);
   }
