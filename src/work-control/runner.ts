@@ -15,6 +15,11 @@ import {
   type ExecutionPlaneKind,
 } from "./awai-vm-policy.ts";
 import {
+  VM_DAPP_DEBUG_EXECUTION_PLANE,
+  type VmDappDebugDisplayMode,
+  type VmDappDebugStatus,
+} from "./vm-dapp-debug.ts";
+import {
   DEFAULT_WORKTREE_CAP,
   DEPLOY_EXECUTOR_KIND,
   evaluatePrAutonomyPolicy,
@@ -998,6 +1003,55 @@ export async function registerAwaiVmExecutionPlaneRecord(
       virtualDisplayEnabled: params.virtualDisplayEnabled,
       persistentBrowserSessionsEnabled: params.persistentBrowserSessionsEnabled,
       status: params.status,
+    },
+    options,
+  );
+}
+
+/**
+ * Record a cross-dApp Awai VM debug & verification run via `record-vm-dapp-debug-run`.
+ * Enforces fail-closed `executionPlane === "awai-vm-linux"` and `macosTccPrompts === 0`
+ * through the AWAI-4380 VALIDATE_ONLY -> VALIDATE_AND_EXECUTE action pipeline.
+ */
+export async function recordVmDappDebugRunRecord(
+  ctx: WorkControlActionContext,
+  params: {
+    runId: string;
+    dappId: string;
+    repoSlug: string;
+    executionPlane?: string;
+    displayMode: VmDappDebugDisplayMode;
+    viewport: string;
+    status: VmDappDebugStatus;
+    consoleErrorCount: number;
+    pageErrorCount: number;
+    failedRequestCount: number;
+    horizontalOverflowPx: number;
+    macosTccPrompts?: number;
+    screenshotRef?: string;
+    capturedAt?: string;
+  },
+  options?: ExecuteActionCheckedOptions,
+): Promise<ActionOutcome<Json, Json>> {
+  const capturedAt = params.capturedAt ?? ctx.nowIso?.() ?? new Date().toISOString();
+  return await executeWorkControlAction(
+    ctx,
+    "record-vm-dapp-debug-run",
+    {
+      runId: params.runId,
+      dappId: params.dappId,
+      repoSlug: params.repoSlug,
+      executionPlane: params.executionPlane ?? VM_DAPP_DEBUG_EXECUTION_PLANE,
+      displayMode: params.displayMode,
+      viewport: params.viewport,
+      status: params.status,
+      consoleErrorCount: params.consoleErrorCount,
+      pageErrorCount: params.pageErrorCount,
+      failedRequestCount: params.failedRequestCount,
+      horizontalOverflowPx: params.horizontalOverflowPx,
+      macosTccPrompts: params.macosTccPrompts ?? 0,
+      ...(params.screenshotRef !== undefined ? { screenshotRef: params.screenshotRef } : {}),
+      capturedAt,
     },
     options,
   );
