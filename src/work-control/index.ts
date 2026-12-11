@@ -10,6 +10,8 @@ export {
   $Objects,
   $Queries,
   $osdkMetadata,
+  AwaiVmExecutionPlaneRecord,
+  AwaiVmExecutionPolicy,
   ComputeNode,
   ConstrainedResource,
   DeliveryStageRun,
@@ -36,6 +38,7 @@ export {
   decomposeWorkItem,
   estimateAndGateWorkItem,
   estimateWorkItemStages,
+  evaluateExecutionPlaneCompliance,
   evaluatePrAutonomy,
   evaluateTocDrumAndBuffers,
   evaluateWorktreeGc,
@@ -45,10 +48,12 @@ export {
   recordRoutingDecision,
   recordStageTransition,
   recordWorktreeAction,
+  registerAwaiVmExecutionPlane,
   registerComputeNode,
   registerDeployTarget,
   registerWorkerProfile,
   updateRailAndNodeTelemetry,
+  upsertAwaiVmExecutionPolicy,
   upsertOrgOsdkAdoption,
   upsertStageEstimateBaseline,
 } from "../../.generated/work-control-sdk/index.js";
@@ -56,6 +61,7 @@ export {
 export { WORK_CONTROL_ONTOLOGY_IR_JSON } from "../../.generated/work-control-sdk/ontology-ir.js";
 export { WORK_CONTROL_QUERY_TYPES } from "../../ontology/work-control-queries.ts";
 
+export * from "./awai-vm-policy.ts";
 export * from "./estimator.ts";
 export * from "./toc-dbr.ts";
 export * from "./dijkstra.ts";
