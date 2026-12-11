@@ -25,6 +25,28 @@ import {
   type ParsedModel,
   type QueryHandler,
 } from "../osdk-host/in-process-foundry.ts";
+import {
+  DEFAULT_WORKTREE_CAP,
+  computeOrgOsdkMigrationPlan,
+  evaluatePrAutonomyPolicy,
+  evaluateWorktreeGcPlan,
+  isOwnedOrg,
+  planNextEngineeringStep,
+  validateDeployStageTransition,
+  validateOsdkDeployExecutor,
+  validateWorktreeReclaim,
+  type DeployStage,
+  type DeployTargetKind,
+  type NextEngineeringStepPlan,
+  type OrgOsdkAdoptionInput,
+  type OrgOsdkDijkstraPlanResult,
+  type PendingDeployInput,
+  type PrGovernanceInput,
+  type WorktreeGcEligibility,
+  type WorktreeGcEvaluationResult,
+  type WorktreeSnapshotInput,
+  type WorktreeState,
+} from "./delivery-control.ts";
 import { computeShortestWorkRoute, MIN_EDGE_WEIGHT } from "./dijkstra.ts";
 import {
   aggregateFlowEfficiency,
@@ -594,6 +616,210 @@ export function queryComputeFlowEfficiencyReport(
   };
 }
 
+export interface ComputeNextEngineeringPlanQueryResult {
+  activeConstraint: string;
+  requiresHumanDecision: boolean;
+  hasNextAction: boolean;
+  nextActionJson: string;
+  runnerUpActionJson: string;
+  rankedQueueCount: number;
+  prunedCount: number;
+  prunedReasons: string[];
+  worktreeCount: number;
+  worktreeCap: number;
+  worktreeCapExceeded: boolean;
+  failingCiPrCount: number;
+  readyDeployCount: number;
+  mergeablePrCount: number;
+  osdkMigrationGapCount: number;
+}
+
+function toWorktreeSnapshot(row: Json): WorktreeSnapshotInput {
+  return {
+    worktreeId: String(row.worktreeId),
+    hostId: String(row.hostId ?? ""),
+    repoId: String(row.repoId ?? ""),
+    org: String(row.org ?? ""),
+    worktreePath: String(row.worktreePath ?? ""),
+    branchName: String(row.branchName ?? ""),
+    state: String(row.state ?? "active") as WorktreeState,
+    gcEligibility: String(row.gcEligibility ?? "protected-active") as WorktreeGcEligibility,
+    diskKiB: Number(row.diskKiB ?? 0),
+    linkedPrId: typeof row.linkedPrId === "string" ? row.linkedPrId : undefined,
+    linkedPrState:
+      row.linkedPrState === "open" ||
+      row.linkedPrState === "merged" ||
+      row.linkedPrState === "closed" ||
+      row.linkedPrState === "none"
+        ? row.linkedPrState
+        : undefined,
+    worktreeCap: Number(row.worktreeCap ?? DEFAULT_WORKTREE_CAP),
+    hasUncommittedChanges: Boolean(row.hasUncommittedChanges),
+    hasActiveSession: Boolean(row.hasActiveSession),
+    updatedAt: typeof row.updatedAt === "string" ? row.updatedAt : undefined,
+  };
+}
+
+function toOrgOsdkAdoptionInput(row: Json): OrgOsdkAdoptionInput {
+  return {
+    repoId: String(row.repoId),
+    org: String(row.org ?? ""),
+    hasOntologyMts: Boolean(row.hasOntologyMts),
+    hasOsdkClient: Boolean(row.hasOsdkClient),
+    shellScriptCount: Number(row.shellScriptCount ?? 0),
+    osdkDeployReady: Boolean(row.osdkDeployReady),
+    openPrCount: Number(row.openPrCount ?? 0),
+    localWorktreeCount: Number(row.localWorktreeCount ?? 0),
+    updatedAt: typeof row.updatedAt === "string" ? row.updatedAt : undefined,
+  };
+}
+
+export function queryEvaluateWorktreeGc(
+  host: InProcessFoundryHost,
+  hostId?: string,
+  worktreeCap?: number,
+): WorktreeGcEvaluationResult {
+  const rows = host.readAllRows("WorktreeControlRecord").map(toWorktreeSnapshot);
+  return evaluateWorktreeGcPlan(rows, {
+    hostId: hostId && hostId.length > 0 ? hostId : undefined,
+    worktreeCap: typeof worktreeCap === "number" && Number.isSafeInteger(worktreeCap) ? worktreeCap : undefined,
+  });
+}
+
+export function queryComputeOrgOsdkDijkstraPlan(
+  host: InProcessFoundryHost,
+  orgs?: readonly string[],
+): OrgOsdkDijkstraPlanResult {
+  const rows = host.readAllRows("OrgOsdkAdoptionRecord").map(toOrgOsdkAdoptionInput);
+  return computeOrgOsdkMigrationPlan(rows, {
+    orgs: orgs && orgs.length > 0 ? orgs : undefined,
+  });
+}
+
+const NEXT_DEPLOY_STAGE_BY_PASSED: Partial<Record<DeployStage, DeployStage>> = {
+  precheck: "build",
+  build: "verify",
+  verify: "deploy",
+  deploy: "live-readback",
+  "live-readback": "completed",
+};
+
+export function planNextEngineeringStepFromHost(
+  host: InProcessFoundryHost,
+  options: { hostId?: string; worktreeCap?: number; orgs?: readonly string[] } = {},
+): NextEngineeringStepPlan {
+  const worktrees = host.readAllRows("WorktreeControlRecord").map(toWorktreeSnapshot);
+  const osdkAdoption = host.readAllRows("OrgOsdkAdoptionRecord").map(toOrgOsdkAdoptionInput);
+
+  // Latest PrGovernancePolicyRun per prId
+  const latestPrById = new Map<string, Json>();
+  for (const row of host.readAllRows("PrGovernancePolicyRun")) {
+    const prId = String(row.prId ?? "");
+    if (!prId) continue;
+    const prev = latestPrById.get(prId);
+    if (!prev || String(row.evaluatedAt ?? "") >= String(prev.evaluatedAt ?? "")) {
+      latestPrById.set(prId, row);
+    }
+  }
+  const openPrs: PrGovernanceInput[] = [...latestPrById.values()].map((r) => ({
+    prId: String(r.prId),
+    repoId: String(r.repoId ?? ""),
+    org: String(r.org ?? ""),
+    prNumber: Number(r.prNumber ?? 0),
+    isDraft: Boolean(r.isDraft),
+    ciStatus: (String(r.ciStatus ?? "unknown") as PrGovernanceInput["ciStatus"]),
+    mergeable: Boolean(r.mergeable),
+    hasMergeConflicts: Boolean(r.hasMergeConflicts),
+    reviewState: (String(r.reviewState ?? "none") as PrGovernanceInput["reviewState"]),
+    hasSafetyViolation: Boolean(r.hasSafetyViolation),
+    isEditorialSensitive: Boolean(r.isEditorialSensitive),
+    waitingOnUpstream: Boolean(r.waitingOnUpstream),
+  }));
+
+  // Derive pending deploys from DeployPipelineTarget + DeployExecutionReceipt
+  const receiptsByTarget = new Map<string, Json[]>();
+  for (const rec of host.readAllRows("DeployExecutionReceipt")) {
+    const tid = String(rec.targetId ?? "");
+    if (!tid) continue;
+    const list = receiptsByTarget.get(tid) ?? [];
+    list.push(rec);
+    receiptsByTarget.set(tid, list);
+  }
+
+  const pendingDeploys: PendingDeployInput[] = [];
+  for (const target of host.readAllRows("DeployPipelineTarget")) {
+    const targetId = String(target.targetId);
+    const receipts = (receiptsByTarget.get(targetId) ?? []).sort((a, b) =>
+      String(a.finishedAt ?? a.startedAt ?? "").localeCompare(String(b.finishedAt ?? b.startedAt ?? "")),
+    );
+    const latest = receipts[receipts.length - 1];
+    if (latest && (latest.stage === "completed" || latest.stage === "rolled-back")) {
+      continue;
+    }
+
+    let nextStage: DeployStage = "precheck";
+    let precheckPassed = false;
+    if (latest) {
+      const latestStage = String(latest.stage) as DeployStage;
+      if (latest.status === "passed") {
+        const computedNext = NEXT_DEPLOY_STAGE_BY_PASSED[latestStage];
+        if (!computedNext) continue;
+        nextStage = computedNext;
+        precheckPassed = Boolean(latest.precheckPassed);
+      } else {
+        nextStage = latestStage === "precheck" ? "precheck" : "rolled-back";
+        precheckPassed = false;
+      }
+    }
+
+    pendingDeploys.push({
+      targetId,
+      repoId: String(target.repoId ?? ""),
+      org: String(target.targetOrg ?? ""),
+      targetKind: String(target.targetKind ?? "cloudflare-workers") as DeployTargetKind,
+      executorKind: String(target.executorKind ?? ""),
+      entrypointPath: String(target.entrypointPath ?? ""),
+      nextStage,
+      precheckPassed,
+      enabled: Boolean(target.enabled),
+    });
+  }
+
+  return planNextEngineeringStep({
+    hostId: options.hostId,
+    worktreeCap: options.worktreeCap,
+    worktrees,
+    openPrs,
+    pendingDeploys,
+    osdkAdoption,
+    targetOrgs: options.orgs,
+  });
+}
+
+export function queryComputeNextEngineeringPlan(
+  host: InProcessFoundryHost,
+  options: { hostId?: string; worktreeCap?: number; orgs?: readonly string[] } = {},
+): ComputeNextEngineeringPlanQueryResult {
+  const plan = planNextEngineeringStepFromHost(host, options);
+  return {
+    activeConstraint: plan.activeConstraint,
+    requiresHumanDecision: plan.requiresHumanDecision,
+    hasNextAction: plan.nextAction !== null,
+    nextActionJson: JSON.stringify(plan.nextAction),
+    runnerUpActionJson: JSON.stringify(plan.runnerUpAction),
+    rankedQueueCount: plan.rankedQueue.length,
+    prunedCount: plan.prunedItems.length,
+    prunedReasons: plan.prunedItems.map((p) => `${p.category}:${p.id}:${p.reasonCode}`),
+    worktreeCount: plan.metrics.worktreeCount,
+    worktreeCap: plan.metrics.worktreeCap,
+    worktreeCapExceeded: plan.metrics.worktreeCapExceeded,
+    failingCiPrCount: plan.metrics.failingCiPrCount,
+    readyDeployCount: plan.metrics.readyDeployCount,
+    mergeablePrCount: plan.metrics.mergeablePrCount,
+    osdkMigrationGapCount: plan.metrics.osdkMigrationGapCount,
+  };
+}
+
 export function createWorkControlQueryHandlers(): Record<string, QueryHandler> {
   return {
     estimateWorkItemStages: {
@@ -635,6 +861,38 @@ export function createWorkControlQueryHandlers(): Record<string, QueryHandler> {
           host,
           typeof params.workItemId === "string" && params.workItemId.length > 0 ? params.workItemId : undefined,
         );
+      },
+    },
+    evaluateWorktreeGc: {
+      metadata: WORK_CONTROL_QUERY_TYPES.evaluateWorktreeGc,
+      execute(params, host) {
+        return queryEvaluateWorktreeGc(
+          host,
+          typeof params.hostId === "string" && params.hostId.length > 0 ? params.hostId : undefined,
+          typeof params.worktreeCap === "number" ? params.worktreeCap : undefined,
+        );
+      },
+    },
+    computeOrgOsdkDijkstraPlan: {
+      metadata: WORK_CONTROL_QUERY_TYPES.computeOrgOsdkDijkstraPlan,
+      execute(params, host) {
+        const orgs = Array.isArray(params.orgs)
+          ? params.orgs.filter((o): o is string => typeof o === "string" && o.length > 0)
+          : undefined;
+        return queryComputeOrgOsdkDijkstraPlan(host, orgs);
+      },
+    },
+    computeNextEngineeringPlan: {
+      metadata: WORK_CONTROL_QUERY_TYPES.computeNextEngineeringPlan,
+      execute(params, host) {
+        const orgs = Array.isArray(params.orgs)
+          ? params.orgs.filter((o): o is string => typeof o === "string" && o.length > 0)
+          : undefined;
+        return queryComputeNextEngineeringPlan(host, {
+          hostId: typeof params.hostId === "string" && params.hostId.length > 0 ? params.hostId : undefined,
+          worktreeCap: typeof params.worktreeCap === "number" ? params.worktreeCap : undefined,
+          orgs,
+        });
       },
     },
   };
@@ -1143,6 +1401,475 @@ export function createWorkControlActionValidators(): Record<string, ActionValida
           result: "INVALID",
         });
       }
+      if (submissionCriteria.length > 0) return { valid: false, parameterErrors, submissionCriteria };
+      return { valid: true };
+    },
+
+    "record-delivery-stage-run": ({ values, rawParams }) => {
+      const submissionCriteria: Array<{ configuredFailureMessage: string; result: "VALID" | "INVALID" }> = [];
+      const parameterErrors: Record<string, Array<{ type: string; reason?: string }>> = {};
+
+      const org = String(rawParams.org ?? values.org ?? "");
+      if (!isOwnedOrg(org)) {
+        parameterErrors.org = [{ type: "scopeExclusion", reason: `External org '${org}' is denied fail-closed` }];
+        submissionCriteria.push({
+          configuredFailureMessage: `SCOPE_EXCLUSION_EXTERNAL_ORG: org '${org}' is not an owned org.`,
+          result: "INVALID",
+        });
+      }
+
+      const execCheck = validateOsdkDeployExecutor(
+        String(rawParams.executorKind ?? values.executorKind ?? ""),
+        String(rawParams.entrypointPath ?? values.entrypointPath ?? ""),
+      );
+      if (!execCheck.ok) {
+        parameterErrors.entrypointPath = [{ type: execCheck.code, reason: execCheck.reasons.join(" ") }];
+        submissionCriteria.push({
+          configuredFailureMessage: `${execCheck.code}: ${execCheck.reasons.join(" ")}`,
+          result: "INVALID",
+        });
+      }
+
+      const startedMs = parseIsoMs(values.startedAt);
+      const finishedMs = values.finishedAt !== undefined ? parseIsoMs(values.finishedAt) : null;
+      if (startedMs === null) {
+        parameterErrors.startedAt = [{ type: "timestamp", reason: "startedAt must be valid ISO-8601" }];
+        submissionCriteria.push({ configuredFailureMessage: "startedAt must be valid ISO-8601.", result: "INVALID" });
+      } else if (values.finishedAt !== undefined && (finishedMs === null || finishedMs < startedMs)) {
+        parameterErrors.finishedAt = [{ type: "monotonicTimestamp", reason: "finishedAt must be >= startedAt" }];
+        submissionCriteria.push({
+          configuredFailureMessage: "Monotonic timestamp violated: finishedAt < startedAt.",
+          result: "INVALID",
+        });
+      }
+      if (Number(values.waitMs ?? -1) < 0) {
+        parameterErrors.waitMs = [{ type: "nonNegative", reason: "waitMs must be >= 0" }];
+        submissionCriteria.push({ configuredFailureMessage: "waitMs must be non-negative.", result: "INVALID" });
+      }
+      if (Number(values.touchMs ?? -1) < 0) {
+        parameterErrors.touchMs = [{ type: "nonNegative", reason: "touchMs must be >= 0" }];
+        submissionCriteria.push({ configuredFailureMessage: "touchMs must be non-negative.", result: "INVALID" });
+      }
+      const receiptSha = typeof values.receiptSha256 === "string" ? values.receiptSha256.trim() : "";
+      if (receiptSha.length > 0 && !SHA256_HEX_RE.test(receiptSha)) {
+        parameterErrors.receiptSha256 = [{ type: "sha256Hex", reason: "receiptSha256 must be 64 hex chars" }];
+        submissionCriteria.push({
+          configuredFailureMessage: "receiptSha256 must be a 64-character hex SHA-256 digest.",
+          result: "INVALID",
+        });
+      }
+
+      if (submissionCriteria.length > 0) return { valid: false, parameterErrors, submissionCriteria };
+      return { valid: true };
+    },
+
+    "register-deploy-target": ({ values, rawParams, host }) => {
+      const submissionCriteria: Array<{ configuredFailureMessage: string; result: "VALID" | "INVALID" }> = [];
+      const parameterErrors: Record<string, Array<{ type: string; reason?: string }>> = {};
+
+      const targetOrg = String(rawParams.targetOrg ?? values.targetOrg ?? "");
+      if (!isOwnedOrg(targetOrg)) {
+        parameterErrors.targetOrg = [
+          { type: "scopeExclusion", reason: `targetOrg '${targetOrg}' is outside owned orgs` },
+        ];
+        submissionCriteria.push({
+          configuredFailureMessage: `SCOPE_EXCLUSION_EXTERNAL_ORG: targetOrg '${targetOrg}' is denied fail-closed.`,
+          result: "INVALID",
+        });
+      }
+
+      const execCheck = validateOsdkDeployExecutor(
+        String(rawParams.executorKind ?? values.executorKind ?? ""),
+        String(rawParams.entrypointPath ?? values.entrypointPath ?? ""),
+      );
+      if (!execCheck.ok) {
+        parameterErrors.entrypointPath = [{ type: execCheck.code, reason: execCheck.reasons.join(" ") }];
+        submissionCriteria.push({
+          configuredFailureMessage: `${execCheck.code}: ${execCheck.reasons.join(" ")}`,
+          result: "INVALID",
+        });
+      }
+
+      const rollbackRef = typeof values.rollbackRef === "string" ? values.rollbackRef.trim() : "";
+      if (rollbackRef.length === 0) {
+        parameterErrors.rollbackRef = [{ type: "nonEmptyString", reason: "rollbackRef must be non-empty" }];
+        submissionCriteria.push({
+          configuredFailureMessage: "DeployPipelineTarget requires a non-empty rollbackRef.",
+          result: "INVALID",
+        });
+      }
+
+      const rawPrechecks = typeof values.requiredPrechecksJson === "string" ? values.requiredPrechecksJson : "";
+      let prechecksValid = false;
+      try {
+        const parsed = JSON.parse(rawPrechecks);
+        prechecksValid =
+          Array.isArray(parsed) &&
+          parsed.length > 0 &&
+          parsed.every((item) => typeof item === "string" && item.trim().length > 0);
+      } catch {
+        prechecksValid = false;
+      }
+      if (!prechecksValid) {
+        parameterErrors.requiredPrechecksJson = [
+          { type: "jsonStringArray", reason: "requiredPrechecksJson must be a non-empty JSON string array" },
+        ];
+        submissionCriteria.push({
+          configuredFailureMessage: "DeployPipelineTarget requires at least one precheck in requiredPrechecksJson.",
+          result: "INVALID",
+        });
+      }
+
+      if (String(values.authorityTier ?? "") === "L4-owner" && !isHumanL4ApprovalActive(host)) {
+        parameterErrors.authorityTier = [
+          { type: "l4OwnerHumanOnly", reason: "L4-owner deploy target registration requires human approval" },
+        ];
+        submissionCriteria.push({
+          configuredFailureMessage:
+            "L4_OWNER_APPROVAL_REQUIRED: L4-owner action register-deploy-target requires explicit human approval.",
+          result: "INVALID",
+        });
+      }
+
+      if (submissionCriteria.length > 0) return { valid: false, parameterErrors, submissionCriteria };
+      return { valid: true };
+    },
+
+    "execute-deploy-stage": ({ values, rawParams, host }) => {
+      const submissionCriteria: Array<{ configuredFailureMessage: string; result: "VALID" | "INVALID" }> = [];
+      const parameterErrors: Record<string, Array<{ type: string; reason?: string }>> = {};
+
+      const targetId = String(values.targetId ?? rawParams.targetId ?? "");
+      const deploymentId = String(values.deploymentId ?? rawParams.deploymentId ?? "");
+      const targetRow = host.readRow("DeployPipelineTarget", targetId);
+
+      if (!targetRow) {
+        parameterErrors.targetId = [{ type: "objectNotFound", reason: `DeployPipelineTarget ${targetId} not found` }];
+        submissionCriteria.push({
+          configuredFailureMessage: `DeployPipelineTarget '${targetId}' must be registered before execute-deploy-stage.`,
+          result: "INVALID",
+        });
+      } else {
+        if (targetRow.enabled !== true) {
+          submissionCriteria.push({
+            configuredFailureMessage: `DeployPipelineTarget '${targetId}' is disabled.`,
+            result: "INVALID",
+          });
+        }
+        if (!isOwnedOrg(String(targetRow.targetOrg ?? ""))) {
+          submissionCriteria.push({
+            configuredFailureMessage: `SCOPE_EXCLUSION_EXTERNAL_ORG: DeployPipelineTarget '${targetId}' targetOrg is external.`,
+            result: "INVALID",
+          });
+        }
+      }
+
+      const existingReceipts = host
+        .readAllRows("DeployExecutionReceipt")
+        .filter((r) => String(r.deploymentId) === deploymentId && String(r.targetId) === targetId)
+        .map((r) => ({
+          stage: String(r.stage ?? ""),
+          status: String(r.status ?? ""),
+          precheckPassed: Boolean(r.precheckPassed),
+        }));
+
+      const transitionCheck = validateDeployStageTransition({
+        stage: String(rawParams.stage ?? values.stage ?? "") as DeployStage,
+        previousStage: String(values.previousStage ?? rawParams.previousStage ?? ""),
+        executorKind: String(rawParams.executorKind ?? values.executorKind ?? ""),
+        entrypointPath: String(rawParams.entrypointPath ?? values.entrypointPath ?? ""),
+        targetEntrypointPath: targetRow ? String(targetRow.entrypointPath ?? "") : undefined,
+        precheckPassed: Boolean(values.precheckPassed),
+        status: String(values.status ?? "failed") as "passed" | "failed" | "rolled-back",
+        liveReadbackStatus: String(values.liveReadbackStatus ?? "pending") as
+          | "pending"
+          | "healthy"
+          | "degraded"
+          | "failed"
+          | "rolled-back",
+        artifactSha256: typeof values.artifactSha256 === "string" ? values.artifactSha256 : undefined,
+        rollbackRef: typeof values.rollbackRef === "string" ? values.rollbackRef : undefined,
+        targetRollbackRef: targetRow ? String(targetRow.rollbackRef ?? "") : undefined,
+        existingReceipts,
+      });
+
+      if (!transitionCheck.ok) {
+        parameterErrors.stage = [{ type: transitionCheck.code, reason: transitionCheck.reasons.join(" ") }];
+        for (const reason of transitionCheck.reasons) {
+          submissionCriteria.push({
+            configuredFailureMessage: `${transitionCheck.code}: ${reason}`,
+            result: "INVALID",
+          });
+        }
+      }
+
+      const startedMs = parseIsoMs(values.startedAt);
+      const finishedMs = parseIsoMs(values.finishedAt);
+      if (startedMs === null || finishedMs === null || finishedMs < startedMs) {
+        parameterErrors.finishedAt = [
+          { type: "monotonicTimestamp", reason: "finishedAt must be a valid ISO-8601 timestamp >= startedAt" },
+        ];
+        submissionCriteria.push({
+          configuredFailureMessage: "Monotonic timestamp violated: finishedAt < startedAt.",
+          result: "INVALID",
+        });
+      }
+      if (Number(values.touchMs ?? -1) < 0) {
+        parameterErrors.touchMs = [{ type: "nonNegative", reason: "touchMs must be >= 0" }];
+        submissionCriteria.push({ configuredFailureMessage: "touchMs must be non-negative.", result: "INVALID" });
+      }
+      if (Number(values.waitMs ?? -1) < 0) {
+        parameterErrors.waitMs = [{ type: "nonNegative", reason: "waitMs must be >= 0" }];
+        submissionCriteria.push({ configuredFailureMessage: "waitMs must be non-negative.", result: "INVALID" });
+      }
+
+      if (submissionCriteria.length > 0) return { valid: false, parameterErrors, submissionCriteria };
+      return { valid: true };
+    },
+
+    "record-worktree-action": ({ values, rawParams, host }) => {
+      const submissionCriteria: Array<{ configuredFailureMessage: string; result: "VALID" | "INVALID" }> = [];
+      const parameterErrors: Record<string, Array<{ type: string; reason?: string }>> = {};
+
+      const worktreeId = String(values.objectToCreateOrModifyParameter ?? "");
+      const org = String(rawParams.org ?? values.org ?? "");
+      const hostId = String(values.hostId ?? "");
+      const state = String(values.state ?? "");
+      const gcEligibility = String(values.gcEligibility ?? "");
+      const lastAction = String(values.lastAction ?? "");
+      const diskKiB = Number(values.diskKiB ?? -1);
+      const worktreeCap = Number(values.worktreeCap ?? 0);
+      const hasUncommittedChanges = Boolean(values.hasUncommittedChanges);
+      const hasActiveSession = Boolean(values.hasActiveSession);
+
+      if (!isOwnedOrg(org)) {
+        parameterErrors.org = [{ type: "scopeExclusion", reason: `External org '${org}' is denied fail-closed` }];
+        submissionCriteria.push({
+          configuredFailureMessage: `SCOPE_EXCLUSION_EXTERNAL_ORG: org '${org}' is outside owned orgs.`,
+          result: "INVALID",
+        });
+      }
+      if (!Number.isSafeInteger(diskKiB) || diskKiB < 0) {
+        parameterErrors.diskKiB = [{ type: "nonNegativeInt", reason: "diskKiB must be >= 0" }];
+        submissionCriteria.push({ configuredFailureMessage: "diskKiB must be non-negative.", result: "INVALID" });
+      }
+      if (!Number.isSafeInteger(worktreeCap) || worktreeCap < 1) {
+        parameterErrors.worktreeCap = [{ type: "positiveInt", reason: "worktreeCap must be >= 1" }];
+        submissionCriteria.push({ configuredFailureMessage: "worktreeCap must be >= 1.", result: "INVALID" });
+      }
+
+      const existing = host.readRow("WorktreeControlRecord", worktreeId);
+      const isReclaimRequest =
+        lastAction === "reclaim" ||
+        lastAction === "prune" ||
+        state === "reclaimed" ||
+        gcEligibility === "reclaimed";
+
+      if (isReclaimRequest) {
+        if (existing) {
+          const existingCheck = validateWorktreeReclaim({
+            worktreeId,
+            state: String(existing.state ?? ""),
+            gcEligibility: String(existing.gcEligibility ?? ""),
+            hasUncommittedChanges: Boolean(existing.hasUncommittedChanges),
+            hasActiveSession: Boolean(existing.hasActiveSession),
+          });
+          if (!existingCheck.ok) {
+            parameterErrors.lastAction = [
+              { type: existingCheck.code, reason: existingCheck.reasons.join(" ") },
+            ];
+            for (const r of existingCheck.reasons) {
+              submissionCriteria.push({
+                configuredFailureMessage: `${existingCheck.code}: ${r}`,
+                result: "INVALID",
+              });
+            }
+          }
+        }
+        const incomingCheck = validateWorktreeReclaim({
+          worktreeId,
+          state,
+          gcEligibility,
+          hasUncommittedChanges,
+          hasActiveSession,
+        });
+        if (!incomingCheck.ok) {
+          parameterErrors.state = [{ type: incomingCheck.code, reason: incomingCheck.reasons.join(" ") }];
+          for (const r of incomingCheck.reasons) {
+            submissionCriteria.push({
+              configuredFailureMessage: `${incomingCheck.code}: ${r}`,
+              result: "INVALID",
+            });
+          }
+        }
+      }
+
+      if (lastAction === "allocate" && (!existing || existing.state === "reclaimed")) {
+        const activeOnHost = host
+          .readAllRows("WorktreeControlRecord")
+          .filter((r) => String(r.hostId) === hostId && r.state !== "reclaimed").length;
+        const effectiveCap = worktreeCap >= 1 ? worktreeCap : DEFAULT_WORKTREE_CAP;
+        if (activeOnHost >= effectiveCap) {
+          parameterErrors.worktreeCap = [
+            {
+              type: "WORKTREE_CAP_EXCEEDED",
+              reason: `Host '${hostId}' has ${activeOnHost} active worktrees (cap ${effectiveCap}); reclaim clean worktrees first.`,
+            },
+          ];
+          submissionCriteria.push({
+            configuredFailureMessage: `WORKTREE_CAP_EXCEEDED: host '${hostId}' is at ${activeOnHost}/${effectiveCap} worktrees; reclaim clean worktrees before allocating.`,
+            result: "INVALID",
+          });
+        }
+      }
+
+      if (submissionCriteria.length > 0) return { valid: false, parameterErrors, submissionCriteria };
+      return { valid: true };
+    },
+
+    "evaluate-pr-autonomy": ({ values, rawParams }) => {
+      const submissionCriteria: Array<{ configuredFailureMessage: string; result: "VALID" | "INVALID" }> = [];
+      const parameterErrors: Record<string, Array<{ type: string; reason?: string }>> = {};
+
+      if (rawParams.requiresHumanDecision !== false || values.requiresHumanDecision !== false) {
+        parameterErrors.requiresHumanDecision = [
+          {
+            type: "REQUIRES_HUMAN_DECISION_FORBIDDEN",
+            reason: "autonomous-pr-policy-v1 requires requiresHumanDecision=false",
+          },
+        ];
+        submissionCriteria.push({
+          configuredFailureMessage:
+            "REQUIRES_HUMAN_DECISION_FORBIDDEN: autonomous-pr-policy-v1 strictly forbids requiresHumanDecision=true.",
+          result: "INVALID",
+        });
+      }
+
+      const prId = String(values.prId ?? rawParams.prId ?? "");
+      const repoId = String(values.repoId ?? rawParams.repoId ?? "");
+      const org = String(values.org ?? rawParams.org ?? "");
+      const mutationRequested = Boolean(values.mutationRequested);
+      const submittedDisposition = String(values.disposition ?? rawParams.disposition ?? "");
+      const submittedRule = String(values.matchedRule ?? rawParams.matchedRule ?? "");
+      const submittedScopeExcluded = Boolean(values.scopeExcluded);
+
+      const expected = evaluatePrAutonomyPolicy({
+        prId,
+        repoId,
+        org,
+        prNumber: Number(values.prNumber ?? 0),
+        isDraft: Boolean(values.isDraft),
+        ciStatus: String(values.ciStatus ?? "unknown") as PrGovernanceInput["ciStatus"],
+        mergeable: Boolean(values.mergeable),
+        hasMergeConflicts: Boolean(values.hasMergeConflicts),
+        reviewState: String(values.reviewState ?? "none") as PrGovernanceInput["reviewState"],
+        hasSafetyViolation: Boolean(values.hasSafetyViolation),
+        isEditorialSensitive: Boolean(values.isEditorialSensitive),
+        waitingOnUpstream: Boolean(values.waitingOnUpstream),
+      });
+
+      if (!isOwnedOrg(org)) {
+        if (mutationRequested || submittedDisposition !== "deny-external") {
+          parameterErrors.org = [
+            {
+              type: "SCOPE_EXCLUSION_EXTERNAL_ORG_MUTATION_DENIED",
+              reason: `ScopeExclusionPolicy denies any mutation or non-deny disposition on external org '${org}'`,
+            },
+          ];
+          submissionCriteria.push({
+            configuredFailureMessage: `SCOPE_EXCLUSION_EXTERNAL_ORG_MUTATION_DENIED: external org '${org}' cannot be mutated; disposition must be 'deny-external' with mutationRequested=false.`,
+            result: "INVALID",
+          });
+        }
+      }
+
+      if (submittedDisposition !== expected.disposition) {
+        parameterErrors.disposition = [
+          {
+            type: "POLICY_DISPOSITION_MISMATCH",
+            reason: `Expected '${expected.disposition}' (${expected.matchedRule}) under autonomous-pr-policy-v1, got '${submittedDisposition}'`,
+          },
+        ];
+        submissionCriteria.push({
+          configuredFailureMessage: `POLICY_DISPOSITION_MISMATCH: autonomous-pr-policy-v1 computes '${expected.disposition}' (${expected.matchedRule}), not '${submittedDisposition}'.`,
+          result: "INVALID",
+        });
+      }
+
+      if (submittedRule !== expected.matchedRule) {
+        parameterErrors.matchedRule = [
+          {
+            type: "POLICY_RULE_MISMATCH",
+            reason: `Expected rule '${expected.matchedRule}', got '${submittedRule}'`,
+          },
+        ];
+        submissionCriteria.push({
+          configuredFailureMessage: `POLICY_RULE_MISMATCH: expected rule '${expected.matchedRule}', got '${submittedRule}'.`,
+          result: "INVALID",
+        });
+      }
+
+      if (submittedScopeExcluded !== expected.scopeExcluded) {
+        parameterErrors.scopeExcluded = [
+          {
+            type: "SCOPE_EXCLUSION_FLAG_MISMATCH",
+            reason: `Expected scopeExcluded=${String(expected.scopeExcluded)}`,
+          },
+        ];
+        submissionCriteria.push({
+          configuredFailureMessage: `SCOPE_EXCLUSION_FLAG_MISMATCH: scopeExcluded must be ${String(expected.scopeExcluded)}.`,
+          result: "INVALID",
+        });
+      }
+
+      if (mutationRequested && !expected.mutationAllowed) {
+        parameterErrors.mutationRequested = [
+          {
+            type: "PR_MUTATION_NOT_ALLOWED_FOR_DISPOSITION",
+            reason: `Disposition '${expected.disposition}' does not permit PR mutation`,
+          },
+        ];
+        submissionCriteria.push({
+          configuredFailureMessage: `PR_MUTATION_NOT_ALLOWED_FOR_DISPOSITION: mutationRequested=true is forbidden for '${expected.disposition}'.`,
+          result: "INVALID",
+        });
+      }
+
+      if (submissionCriteria.length > 0) return { valid: false, parameterErrors, submissionCriteria };
+      return { valid: true };
+    },
+
+    "upsert-org-osdk-adoption": ({ values, rawParams }) => {
+      const submissionCriteria: Array<{ configuredFailureMessage: string; result: "VALID" | "INVALID" }> = [];
+      const parameterErrors: Record<string, Array<{ type: string; reason?: string }>> = {};
+
+      const org = String(rawParams.org ?? values.org ?? "");
+      if (!isOwnedOrg(org)) {
+        parameterErrors.org = [{ type: "scopeExclusion", reason: `External org '${org}' is excluded fail-closed` }];
+        submissionCriteria.push({
+          configuredFailureMessage: `SCOPE_EXCLUSION_EXTERNAL_ORG: org '${org}' is outside owned orgs.`,
+          result: "INVALID",
+        });
+      }
+      if (Number(values.shellScriptCount ?? -1) < 0) {
+        parameterErrors.shellScriptCount = [{ type: "nonNegativeInt", reason: "shellScriptCount must be >= 0" }];
+        submissionCriteria.push({
+          configuredFailureMessage: "shellScriptCount must be non-negative.",
+          result: "INVALID",
+        });
+      }
+      if (Number(values.openPrCount ?? -1) < 0) {
+        parameterErrors.openPrCount = [{ type: "nonNegativeInt", reason: "openPrCount must be >= 0" }];
+        submissionCriteria.push({ configuredFailureMessage: "openPrCount must be non-negative.", result: "INVALID" });
+      }
+      if (Number(values.localWorktreeCount ?? -1) < 0) {
+        parameterErrors.localWorktreeCount = [{ type: "nonNegativeInt", reason: "localWorktreeCount must be >= 0" }];
+        submissionCriteria.push({
+          configuredFailureMessage: "localWorktreeCount must be non-negative.",
+          result: "INVALID",
+        });
+      }
+
       if (submissionCriteria.length > 0) return { valid: false, parameterErrors, submissionCriteria };
       return { valid: true };
     },

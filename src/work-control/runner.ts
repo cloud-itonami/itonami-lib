@@ -10,6 +10,20 @@ import type { FoundryActionRequest } from "../osdk-host/action-path.ts";
 import type { InProcessFoundryHost, Json } from "../osdk-host/in-process-foundry.ts";
 import { updateEwmaTelemetry, type EwmaObservation } from "./estimator.ts";
 import {
+  DEFAULT_WORKTREE_CAP,
+  DEPLOY_EXECUTOR_KIND,
+  evaluatePrAutonomyPolicy,
+  type DeliveryStage,
+  type DeployStage,
+  type DeployTargetKind,
+  type OwnedOrg,
+  type PrAutonomyEvaluation,
+  type PrGovernanceInput,
+  type WorktreeActionKind,
+  type WorktreeGcEligibility,
+  type WorktreeState,
+} from "./delivery-control.ts";
+import {
   createWorkControlClient,
   type ComputeDijkstraWorkRouteQueryResult,
   type ComputeFlowEfficiencyReportQueryResult,
@@ -590,4 +604,326 @@ export async function runWorkControlScenario(options: {
     flowEfficiency,
     auditCount: actionPath.readAudit().length,
   };
+}
+
+/**
+ * Register a zero-.sh OSDK deploy target via `register-deploy-target` (VALIDATE_ONLY -> Approve -> VALIDATE_AND_EXECUTE).
+ */
+export async function registerOsdkDeployTarget(
+  ctx: WorkControlActionContext,
+  params: {
+    targetId: string;
+    displayName: string;
+    repoId: string;
+    targetOrg: OwnedOrg | string;
+    targetKind: DeployTargetKind;
+    entrypointPath: string;
+    requiredPrechecks: readonly string[];
+    rollbackRef: string;
+    liveReadbackEndpoint?: string;
+    authorityTier?: "L2-auto" | "L3-delegated" | "L4-owner";
+    enabled?: boolean;
+    executorKind?: string;
+    nowIso?: string;
+  },
+  options?: ExecuteActionCheckedOptions,
+): Promise<ActionOutcome<Json, Json>> {
+  const now = params.nowIso ?? ctx.nowIso?.() ?? new Date().toISOString();
+  return await executeWorkControlAction(
+    ctx,
+    "register-deploy-target",
+    {
+      objectToCreateOrModifyParameter: params.targetId,
+      displayName: params.displayName,
+      repoId: params.repoId,
+      targetOrg: params.targetOrg,
+      targetKind: params.targetKind,
+      executorKind: params.executorKind ?? DEPLOY_EXECUTOR_KIND,
+      entrypointPath: params.entrypointPath,
+      requiredPrechecksJson: JSON.stringify(params.requiredPrechecks),
+      rollbackRef: params.rollbackRef,
+      ...(params.liveReadbackEndpoint ? { liveReadbackEndpoint: params.liveReadbackEndpoint } : {}),
+      authorityTier: params.authorityTier ?? "L2-auto",
+      enabled: params.enabled ?? true,
+      updatedAt: now,
+    },
+    options,
+  );
+}
+
+/**
+ * Execute and receipt one ordered zero-.sh deploy stage via `execute-deploy-stage`.
+ */
+export async function runOrderedDeployStage(
+  ctx: WorkControlActionContext,
+  params: {
+    receiptId: string;
+    targetId: string;
+    deploymentId: string;
+    workItemId: string;
+    stage: DeployStage;
+    previousStage?: string;
+    entrypointPath: string;
+    executorKind?: string;
+    precheckPassed: boolean;
+    status: "passed" | "failed" | "rolled-back";
+    touchMs: number;
+    waitMs: number;
+    artifactSha256?: string;
+    liveReadbackStatus: "pending" | "healthy" | "degraded" | "failed" | "rolled-back";
+    rollbackRef?: string;
+    startedAt: string;
+    finishedAt: string;
+    actorId?: string;
+    actorKind?: "human" | "agent";
+  },
+  options?: ExecuteActionCheckedOptions,
+): Promise<ActionOutcome<Json, Json>> {
+  const actorKind =
+    params.actorKind ??
+    (typeof ctx.actor === "string"
+      ? ctx.actor === "human"
+        ? "human"
+        : "agent"
+      : ctx.actor?.kind === "human"
+        ? "human"
+        : "agent");
+  const actorId =
+    params.actorId ??
+    (typeof ctx.actor === "string" ? ctx.actor : ctx.actor?.id ?? "itonami-agent");
+
+  return await executeWorkControlAction(
+    ctx,
+    "execute-deploy-stage",
+    {
+      receiptId: params.receiptId,
+      targetId: params.targetId,
+      deploymentId: params.deploymentId,
+      workItemId: params.workItemId,
+      stage: params.stage,
+      ...(params.previousStage ? { previousStage: params.previousStage } : {}),
+      executorKind: params.executorKind ?? DEPLOY_EXECUTOR_KIND,
+      entrypointPath: params.entrypointPath,
+      precheckPassed: params.precheckPassed,
+      status: params.status,
+      touchMs: params.touchMs,
+      waitMs: params.waitMs,
+      ...(params.artifactSha256 ? { artifactSha256: params.artifactSha256 } : {}),
+      liveReadbackStatus: params.liveReadbackStatus,
+      ...(params.rollbackRef ? { rollbackRef: params.rollbackRef } : {}),
+      startedAt: params.startedAt,
+      finishedAt: params.finishedAt,
+      actorId,
+      actorKind,
+    },
+    options,
+  );
+}
+
+/**
+ * Record a DeliveryStageRun through `record-delivery-stage-run`.
+ */
+export async function recordDeliveryStage(
+  ctx: WorkControlActionContext,
+  params: {
+    deliveryStageRunId: string;
+    workItemId: string;
+    repoId: string;
+    org: string;
+    branchName: string;
+    stage: DeliveryStage;
+    previousStage?: string;
+    status: "pending" | "running" | "passed" | "failed" | "rolled-back" | "skipped";
+    entrypointPath: string;
+    executorKind?: string;
+    worktreeId?: string;
+    deployTargetId?: string;
+    prPolicyRunId?: string;
+    startedAt: string;
+    finishedAt?: string;
+    waitMs: number;
+    touchMs: number;
+    receiptSha256?: string;
+    actorId?: string;
+    actorKind?: "human" | "agent";
+    nowIso?: string;
+  },
+  options?: ExecuteActionCheckedOptions,
+): Promise<ActionOutcome<Json, Json>> {
+  const now = params.nowIso ?? ctx.nowIso?.() ?? new Date().toISOString();
+  const actorKind =
+    params.actorKind ??
+    (typeof ctx.actor === "string"
+      ? ctx.actor === "human"
+        ? "human"
+        : "agent"
+      : ctx.actor?.kind === "human"
+        ? "human"
+        : "agent");
+  const actorId =
+    params.actorId ??
+    (typeof ctx.actor === "string" ? ctx.actor : ctx.actor?.id ?? "itonami-agent");
+
+  return await executeWorkControlAction(
+    ctx,
+    "record-delivery-stage-run",
+    {
+      objectToCreateOrModifyParameter: params.deliveryStageRunId,
+      workItemId: params.workItemId,
+      repoId: params.repoId,
+      org: params.org,
+      branchName: params.branchName,
+      stage: params.stage,
+      ...(params.previousStage ? { previousStage: params.previousStage } : {}),
+      status: params.status,
+      executorKind: params.executorKind ?? DEPLOY_EXECUTOR_KIND,
+      entrypointPath: params.entrypointPath,
+      ...(params.worktreeId ? { worktreeId: params.worktreeId } : {}),
+      ...(params.deployTargetId ? { deployTargetId: params.deployTargetId } : {}),
+      ...(params.prPolicyRunId ? { prPolicyRunId: params.prPolicyRunId } : {}),
+      startedAt: params.startedAt,
+      ...(params.finishedAt ? { finishedAt: params.finishedAt } : {}),
+      waitMs: params.waitMs,
+      touchMs: params.touchMs,
+      ...(params.receiptSha256 ? { receiptSha256: params.receiptSha256 } : {}),
+      actorId,
+      actorKind,
+      updatedAt: now,
+    },
+    options,
+  );
+}
+
+/**
+ * Record a local worktree lifecycle action via `record-worktree-action`.
+ */
+export async function recordControlledWorktreeAction(
+  ctx: WorkControlActionContext,
+  params: {
+    worktreeId: string;
+    hostId: string;
+    repoId: string;
+    org: string;
+    worktreePath: string;
+    branchName: string;
+    state: WorktreeState;
+    gcEligibility: WorktreeGcEligibility;
+    diskKiB: number;
+    linkedPrId?: string;
+    linkedPrState?: "open" | "merged" | "closed" | "none";
+    worktreeCap?: number;
+    lastAction: WorktreeActionKind;
+    hasUncommittedChanges: boolean;
+    hasActiveSession: boolean;
+    nowIso?: string;
+  },
+  options?: ExecuteActionCheckedOptions,
+): Promise<ActionOutcome<Json, Json>> {
+  const now = params.nowIso ?? ctx.nowIso?.() ?? new Date().toISOString();
+  return await executeWorkControlAction(
+    ctx,
+    "record-worktree-action",
+    {
+      objectToCreateOrModifyParameter: params.worktreeId,
+      hostId: params.hostId,
+      repoId: params.repoId,
+      org: params.org,
+      worktreePath: params.worktreePath,
+      branchName: params.branchName,
+      state: params.state,
+      gcEligibility: params.gcEligibility,
+      diskKiB: params.diskKiB,
+      ...(params.linkedPrId ? { linkedPrId: params.linkedPrId } : {}),
+      ...(params.linkedPrState ? { linkedPrState: params.linkedPrState } : {}),
+      worktreeCap: params.worktreeCap ?? DEFAULT_WORKTREE_CAP,
+      lastAction: params.lastAction,
+      hasUncommittedChanges: params.hasUncommittedChanges,
+      hasActiveSession: params.hasActiveSession,
+      updatedAt: now,
+    },
+    options,
+  );
+}
+
+/**
+ * Deterministically evaluate a PR under autonomous-pr-policy-v1 (P0..P10) and persist the
+ * PrGovernancePolicyRun receipt via `evaluate-pr-autonomy`.
+ */
+export async function runAutonomousPrPolicy(
+  ctx: WorkControlActionContext,
+  params: PrGovernanceInput & {
+    policyRunId: string;
+    mutationRequested?: boolean;
+    evaluatedAt?: string;
+  },
+  options?: ExecuteActionCheckedOptions,
+): Promise<{ evaluation: PrAutonomyEvaluation; outcome: ActionOutcome<Json, Json> }> {
+  const evaluatedAt = params.evaluatedAt ?? ctx.nowIso?.() ?? new Date().toISOString();
+  const evaluation = evaluatePrAutonomyPolicy(params);
+  const outcome = await executeWorkControlAction(
+    ctx,
+    "evaluate-pr-autonomy",
+    {
+      policyRunId: params.policyRunId,
+      prId: params.prId,
+      repoId: params.repoId,
+      org: evaluation.org,
+      prNumber: params.prNumber ?? 0,
+      policyVersion: evaluation.policyVersion,
+      matchedRule: evaluation.matchedRule,
+      disposition: evaluation.disposition,
+      requiresHumanDecision: false,
+      scopeExcluded: evaluation.scopeExcluded,
+      mutationRequested: params.mutationRequested ?? evaluation.mutationAllowed,
+      isDraft: params.isDraft,
+      ciStatus: params.ciStatus,
+      mergeable: params.mergeable,
+      hasMergeConflicts: params.hasMergeConflicts,
+      reviewState: params.reviewState,
+      hasSafetyViolation: Boolean(params.hasSafetyViolation || params.hasSecretLeak || params.isDestructiveChange),
+      isEditorialSensitive: Boolean(params.isEditorialSensitive),
+      waitingOnUpstream: Boolean(params.waitingOnUpstream),
+      rationale: evaluation.rationale,
+      evaluatedAt,
+    },
+    options,
+  );
+  return { evaluation, outcome };
+}
+
+/**
+ * Upsert a repository-level OrgOsdkAdoptionRecord via `upsert-org-osdk-adoption`.
+ */
+export async function upsertOrgOsdkAdoptionRecord(
+  ctx: WorkControlActionContext,
+  params: {
+    repoId: string;
+    org: string;
+    hasOntologyMts: boolean;
+    hasOsdkClient: boolean;
+    shellScriptCount: number;
+    osdkDeployReady: boolean;
+    openPrCount: number;
+    localWorktreeCount: number;
+    nowIso?: string;
+  },
+  options?: ExecuteActionCheckedOptions,
+): Promise<ActionOutcome<Json, Json>> {
+  const now = params.nowIso ?? ctx.nowIso?.() ?? new Date().toISOString();
+  return await executeWorkControlAction(
+    ctx,
+    "upsert-org-osdk-adoption",
+    {
+      objectToCreateOrModifyParameter: params.repoId,
+      org: params.org,
+      hasOntologyMts: params.hasOntologyMts,
+      hasOsdkClient: params.hasOsdkClient,
+      shellScriptCount: params.shellScriptCount,
+      osdkDeployReady: params.osdkDeployReady,
+      openPrCount: params.openPrCount,
+      localWorktreeCount: params.localWorktreeCount,
+      updatedAt: now,
+    },
+    options,
+  );
 }

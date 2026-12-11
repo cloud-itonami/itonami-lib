@@ -12,8 +12,13 @@ export {
   $osdkMetadata,
   ComputeNode,
   ConstrainedResource,
+  DeliveryStageRun,
+  DeployExecutionReceipt,
+  DeployPipelineTarget,
   ExecutionRun,
   InferenceRail,
+  OrgOsdkAdoptionRecord,
+  PrGovernancePolicyRun,
   RoutingDecision,
   StageEstimateBaseline,
   StageTransition,
@@ -21,20 +26,30 @@ export {
   WorkControlledEntity,
   WorkItem,
   WorkerProfile,
+  WorktreeControlRecord,
   admitAndRouteWorkRun,
   completeExecutionRun,
   computeDijkstraWorkRoute,
   computeFlowEfficiencyReport,
+  computeNextEngineeringPlan,
+  computeOrgOsdkDijkstraPlan,
   decomposeWorkItem,
   estimateAndGateWorkItem,
   estimateWorkItemStages,
+  evaluatePrAutonomy,
   evaluateTocDrumAndBuffers,
+  evaluateWorktreeGc,
+  executeDeployStage,
   rebalanceTocDrum,
+  recordDeliveryStageRun,
   recordRoutingDecision,
   recordStageTransition,
+  recordWorktreeAction,
   registerComputeNode,
+  registerDeployTarget,
   registerWorkerProfile,
   updateRailAndNodeTelemetry,
+  upsertOrgOsdkAdoption,
   upsertStageEstimateBaseline,
 } from "../../.generated/work-control-sdk/index.js";
 
@@ -44,6 +59,7 @@ export { WORK_CONTROL_QUERY_TYPES } from "../../ontology/work-control-queries.ts
 export * from "./estimator.ts";
 export * from "./toc-dbr.ts";
 export * from "./dijkstra.ts";
+export * from "./delivery-control.ts";
 export * from "./host.ts";
 export * from "./runner.ts";
 export * from "./cli.ts";
