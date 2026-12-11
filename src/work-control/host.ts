@@ -26,6 +26,16 @@ import {
   type QueryHandler,
 } from "../osdk-host/in-process-foundry.ts";
 import {
+  DEFAULT_AWAI_VM_EXECUTION_POLICY,
+  evaluateAwaiVmExecutionPlaneCompliance,
+  validateAwaiVmExecutionPolicy,
+  type AwaiVmExecutionPlaneSnapshot,
+  type AwaiVmExecutionPolicyInput,
+  type AwaiVmPlaneStatus,
+  type ExecutionPlaneComplianceResult,
+  type ExecutionPlaneKind,
+} from "./awai-vm-policy.ts";
+import {
   DEFAULT_WORKTREE_CAP,
   computeOrgOsdkMigrationPlan,
   evaluatePrAutonomyPolicy,
@@ -820,6 +830,64 @@ export function queryComputeNextEngineeringPlan(
   };
 }
 
+function toAwaiVmExecutionPolicy(row: Json): AwaiVmExecutionPolicyInput {
+  return {
+    policyId: String(row.policyId),
+    defaultExecutionPlane: String(row.defaultExecutionPlane ?? "awai-vm-linux") as ExecutionPlaneKind,
+    macosVerificationRequired: Boolean(row.macosVerificationRequired),
+    appleCodesignOnly: Boolean(row.appleCodesignOnly),
+    canonicalItonamiRepo: String(row.canonicalItonamiRepo ?? DEFAULT_AWAI_VM_EXECUTION_POLICY.canonicalItonamiRepo),
+    awai60Decoupled: Boolean(row.awai60Decoupled),
+    limaHomeHint: String(row.limaHomeHint ?? DEFAULT_AWAI_VM_EXECUTION_POLICY.limaHomeHint),
+    zeroShellEnforced: Boolean(row.zeroShellEnforced),
+    updatedAt: String(row.updatedAt ?? DEFAULT_AWAI_VM_EXECUTION_POLICY.updatedAt),
+  };
+}
+
+function toAwaiVmExecutionPlaneSnapshot(row: Json): AwaiVmExecutionPlaneSnapshot {
+  return {
+    vmId: String(row.vmId),
+    name: String(row.name ?? ""),
+    guestArch: String(row.guestArch ?? ""),
+    coreEndpoint: String(row.coreEndpoint ?? ""),
+    virtualDisplayEnabled: Boolean(row.virtualDisplayEnabled),
+    persistentBrowserSessionsEnabled: Boolean(row.persistentBrowserSessionsEnabled),
+    status: String(row.status ?? "stopped") as AwaiVmPlaneStatus,
+  };
+}
+
+export function queryEvaluateExecutionPlaneCompliance(
+  host: InProcessFoundryHost,
+  options: {
+    repoId?: string;
+    policyId?: string;
+    requestedExecutionPlane?: string;
+    requireVirtualDisplay?: boolean;
+    requirePersistentBrowserSessions?: boolean;
+    appleCodesignOnly?: boolean;
+  } = {},
+): ExecutionPlaneComplianceResult {
+  const allPolicies = host.readAllRows("AwaiVmExecutionPolicy");
+  const matchedPolicyRow = options.policyId
+    ? host.readRow("AwaiVmExecutionPolicy", options.policyId)
+    : host.readRow("AwaiVmExecutionPolicy", DEFAULT_AWAI_VM_EXECUTION_POLICY.policyId) ?? allPolicies[0];
+
+  const policy = matchedPolicyRow ? toAwaiVmExecutionPolicy(matchedPolicyRow) : DEFAULT_AWAI_VM_EXECUTION_POLICY;
+  const policySource = matchedPolicyRow ? "registered" : "default";
+  const planes = host.readAllRows("AwaiVmExecutionPlaneRecord").map(toAwaiVmExecutionPlaneSnapshot);
+
+  return evaluateAwaiVmExecutionPlaneCompliance({
+    policy,
+    policySource,
+    planes,
+    repoId: options.repoId,
+    requestedExecutionPlane: options.requestedExecutionPlane,
+    requireVirtualDisplay: options.requireVirtualDisplay,
+    requirePersistentBrowserSessions: options.requirePersistentBrowserSessions,
+    appleCodesignOnly: options.appleCodesignOnly,
+  });
+}
+
 export function createWorkControlQueryHandlers(): Record<string, QueryHandler> {
   return {
     estimateWorkItemStages: {
@@ -892,6 +960,26 @@ export function createWorkControlQueryHandlers(): Record<string, QueryHandler> {
           hostId: typeof params.hostId === "string" && params.hostId.length > 0 ? params.hostId : undefined,
           worktreeCap: typeof params.worktreeCap === "number" ? params.worktreeCap : undefined,
           orgs,
+        });
+      },
+    },
+    evaluateExecutionPlaneCompliance: {
+      metadata: WORK_CONTROL_QUERY_TYPES.evaluateExecutionPlaneCompliance,
+      execute(params, host) {
+        return queryEvaluateExecutionPlaneCompliance(host, {
+          repoId: typeof params.repoId === "string" && params.repoId.length > 0 ? params.repoId : undefined,
+          policyId: typeof params.policyId === "string" && params.policyId.length > 0 ? params.policyId : undefined,
+          requestedExecutionPlane:
+            typeof params.requestedExecutionPlane === "string" && params.requestedExecutionPlane.length > 0
+              ? params.requestedExecutionPlane
+              : undefined,
+          requireVirtualDisplay:
+            typeof params.requireVirtualDisplay === "boolean" ? params.requireVirtualDisplay : undefined,
+          requirePersistentBrowserSessions:
+            typeof params.requirePersistentBrowserSessions === "boolean"
+              ? params.requirePersistentBrowserSessions
+              : undefined,
+          appleCodesignOnly: typeof params.appleCodesignOnly === "boolean" ? params.appleCodesignOnly : undefined,
         });
       },
     },
@@ -1866,6 +1954,91 @@ export function createWorkControlActionValidators(): Record<string, ActionValida
         parameterErrors.localWorktreeCount = [{ type: "nonNegativeInt", reason: "localWorktreeCount must be >= 0" }];
         submissionCriteria.push({
           configuredFailureMessage: "localWorktreeCount must be non-negative.",
+          result: "INVALID",
+        });
+      }
+
+      if (submissionCriteria.length > 0) return { valid: false, parameterErrors, submissionCriteria };
+      return { valid: true };
+    },
+
+    "upsert-awai-vm-execution-policy": ({ values, rawParams }) => {
+      const submissionCriteria: Array<{ configuredFailureMessage: string; result: "VALID" | "INVALID" }> = [];
+      const parameterErrors: Record<string, Array<{ type: string; reason?: string }>> = {};
+
+      const policyId = String(values.objectToCreateOrModifyParameter ?? rawParams.objectToCreateOrModifyParameter ?? "").trim();
+      const defaultExecutionPlane = String(rawParams.defaultExecutionPlane ?? values.defaultExecutionPlane ?? "");
+      const macosVerificationRequired = Boolean(rawParams.macosVerificationRequired ?? values.macosVerificationRequired);
+      const appleCodesignOnly = Boolean(rawParams.appleCodesignOnly ?? values.appleCodesignOnly);
+      const canonicalItonamiRepo = String(rawParams.canonicalItonamiRepo ?? values.canonicalItonamiRepo ?? "");
+      const limaHomeHint = String(rawParams.limaHomeHint ?? values.limaHomeHint ?? "");
+
+      const check = validateAwaiVmExecutionPolicy({
+        policyId,
+        defaultExecutionPlane: defaultExecutionPlane as ExecutionPlaneKind,
+        macosVerificationRequired,
+        appleCodesignOnly,
+        canonicalItonamiRepo,
+        awai60Decoupled: Boolean(values.awai60Decoupled),
+        limaHomeHint,
+        zeroShellEnforced: Boolean(values.zeroShellEnforced),
+        updatedAt: String(values.updatedAt ?? ""),
+      });
+
+      if (!check.ok) {
+        for (const reason of check.reasons) {
+          submissionCriteria.push({
+            configuredFailureMessage: `${check.code}: ${reason}`,
+            result: "INVALID",
+          });
+        }
+        if (check.code === "MACOS_VERIFICATION_FORBIDDEN_ON_AWAI_VM") {
+          parameterErrors.macosVerificationRequired = [
+            { type: check.code, reason: check.reasons.join(" ") },
+          ];
+        } else if (check.code === "SCOPE_EXCLUSION_NON_OWNED_REPO") {
+          parameterErrors.canonicalItonamiRepo = [
+            { type: check.code, reason: check.reasons.join(" ") },
+          ];
+        } else if (check.code === "LIMA_HOME_HINT_REQUIRED") {
+          parameterErrors.limaHomeHint = [
+            { type: check.code, reason: check.reasons.join(" ") },
+          ];
+        } else {
+          parameterErrors.defaultExecutionPlane = [
+            { type: check.code, reason: check.reasons.join(" ") },
+          ];
+        }
+      }
+
+      if (parseIsoMs(values.updatedAt) === null) {
+        parameterErrors.updatedAt = [{ type: "timestamp", reason: "updatedAt must be a valid ISO-8601 timestamp" }];
+        submissionCriteria.push({
+          configuredFailureMessage: "updatedAt must be a valid ISO-8601 timestamp.",
+          result: "INVALID",
+        });
+      }
+
+      if (submissionCriteria.length > 0) return { valid: false, parameterErrors, submissionCriteria };
+      return { valid: true };
+    },
+
+    "register-awai-vm-execution-plane": ({ values }) => {
+      const submissionCriteria: Array<{ configuredFailureMessage: string; result: "VALID" | "INVALID" }> = [];
+      const parameterErrors: Record<string, Array<{ type: string; reason?: string }>> = {};
+
+      if (String(values.name ?? "").trim().length === 0) {
+        parameterErrors.name = [{ type: "nonEmptyString", reason: "name must be non-empty" }];
+        submissionCriteria.push({ configuredFailureMessage: "Awai VM name must be non-empty.", result: "INVALID" });
+      }
+      if (String(values.guestArch ?? "").trim().length === 0) {
+        parameterErrors.guestArch = [{ type: "nonEmptyString", reason: "guestArch must be non-empty" }];
+        submissionCriteria.push({ configuredFailureMessage: "Awai VM guestArch must be non-empty.", result: "INVALID" });
+      }
+      if (String(values.coreEndpoint ?? "").trim().length === 0) {
+        parameterErrors.coreEndpoint = [{ type: "nonEmptyString", reason: "coreEndpoint must be non-empty" }];
+        submissionCriteria.push({
+          configuredFailureMessage: "Awai VM coreEndpoint must be non-empty.",
           result: "INVALID",
         });
       }

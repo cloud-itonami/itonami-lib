@@ -51,7 +51,7 @@ import {
 const runFile = promisify(execFile);
 const j = (...parts: string[]) => parts.join("");
 
-test("work-control ontology compiles all 15 objects, 2 interfaces, 14 links, 17 actions, and 7 queries (backwards-compatible superset)", async () => {
+test("work-control ontology compiles all 17 objects, 2 interfaces, 14 links, 19 actions, and 8 queries (backwards-compatible superset)", async () => {
   const { ontology } = JSON.parse(
     await readFile(new URL("../.generated/work-control-ontology.json", import.meta.url), "utf8"),
   );
@@ -62,8 +62,10 @@ test("work-control ontology compiles all 15 objects, 2 interfaces, 14 links, 17 
   assert.deepEqual(Object.keys(ontology.interfaceTypes).sort(), ["ConstrainedResource", "WorkControlledEntity"]);
   assert.deepEqual(Object.keys($Interfaces).sort(), ["ConstrainedResource", "WorkControlledEntity"]);
 
-  // 2. 15 canonical PascalCase Object Types (9 original PR #17 + 6 delivery/deploy/worktree/PR/adoption extensions)
+  // 2. 17 canonical PascalCase Object Types (9 original PR #17 + 6 PR #18 + 2 Awai VM policy objects)
   const expectedObjects = [
+    "AwaiVmExecutionPlaneRecord",
+    "AwaiVmExecutionPolicy",
     "ComputeNode",
     "DeliveryStageRun",
     "DeployExecutionReceipt",
@@ -101,18 +103,19 @@ test("work-control ontology compiles all 15 objects, 2 interfaces, 14 links, 17 
     "worker-runs",
   ]);
 
-  // 4. 7 canonical $Queries (4 original + 3 delivery/worktree/adoption queries)
+  // 4. 8 canonical $Queries (4 original + 3 delivery/worktree/adoption + 1 execution plane compliance)
   assert.deepEqual(Object.keys($Queries).sort(), [
     "computeDijkstraWorkRoute",
     "computeFlowEfficiencyReport",
     "computeNextEngineeringPlan",
     "computeOrgOsdkDijkstraPlan",
     "estimateWorkItemStages",
+    "evaluateExecutionPlaneCompliance",
     "evaluateTocDrumAndBuffers",
     "evaluateWorktreeGc",
   ]);
 
-  // 5. All original 7 + 6 new domain Actions present
+  // 5. All original 7 + 6 delivery + 2 Awai VM domain Actions present
   for (const requiredAction of [
     "estimateAndGateWorkItem",
     "decomposeWorkItem",
@@ -127,6 +130,8 @@ test("work-control ontology compiles all 15 objects, 2 interfaces, 14 links, 17 
     "recordWorktreeAction",
     "evaluatePrAutonomy",
     "upsertOrgOsdkAdoption",
+    "upsertAwaiVmExecutionPolicy",
+    "registerAwaiVmExecutionPlane",
   ]) {
     assert.ok(requiredAction in $Actions, `missing action ${requiredAction}`);
   }
@@ -155,6 +160,8 @@ test("work-control ontology compiles all 15 objects, 2 interfaces, 14 links, 17 
     "record-worktree-action",
     "evaluate-pr-autonomy",
     "upsert-org-osdk-adoption",
+    "upsert-awai-vm-execution-policy",
+    "register-awai-vm-execution-plane",
   ]) {
     assert.ok(kebabAction in ontology.actionTypes, `missing IR action ${kebabAction}`);
   }

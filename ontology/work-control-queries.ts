@@ -393,4 +393,66 @@ export const WORK_CONTROL_QUERY_TYPES: Record<string, WireQueryType> = {
     ]),
     typeReferences: {},
   },
+
+  evaluateExecutionPlaneCompliance: {
+    apiName: "evaluateExecutionPlaneCompliance",
+    displayName: "Evaluate Execution Plane Compliance",
+    description:
+      "Evaluate Awai VM-first execution plane compliance, macosVerificationRequired=false enforcement, canonical cloud-itonami/itonami policy, AWAI-60 decoupling, zero-.sh enforcement, and active VM capabilities.",
+    rid: "ri.function-registry.yataverse.function.itonami-work-control.evaluateExecutionPlaneCompliance",
+    version: "1.0.0",
+    parameters: {
+      repoId: {
+        description: "Optional target repository slug (e.g. 'cloud-itonami/itonami'); defaults to policy canonicalItonamiRepo.",
+        dataType: opt(str()),
+        required: false,
+      },
+      policyId: {
+        description: "Optional AwaiVmExecutionPolicy ID; defaults to registered default policy or DEFAULT_AWAI_VM_EXECUTION_POLICY.",
+        dataType: opt(str()),
+        required: false,
+      },
+      requestedExecutionPlane: {
+        description: "Optional execution plane kind being requested ('awai-vm-linux' | 'desktop-macos' | 'mobile-android' | 'web-cloud').",
+        dataType: opt(str()),
+        required: false,
+      },
+      requireVirtualDisplay: {
+        description: "When true, verifies an active AwaiVmExecutionPlaneRecord provides virtualDisplayEnabled=true.",
+        dataType: opt(bool()),
+        required: false,
+      },
+      requirePersistentBrowserSessions: {
+        description: "When true, verifies an active AwaiVmExecutionPlaneRecord provides persistentBrowserSessionsEnabled=true.",
+        dataType: opt(bool()),
+        required: false,
+      },
+      appleCodesignOnly: {
+        description: "When true, permits desktop-macos verification strictly for Apple codesign/notarization.",
+        dataType: opt(bool()),
+        required: false,
+      },
+    },
+    output: struct([
+      { name: "compliant", fieldType: bool() },
+      { name: "policyId", fieldType: str() },
+      { name: "policySource", fieldType: str() },
+      { name: "repoId", fieldType: str() },
+      { name: "ownedRepo", fieldType: bool() },
+      { name: "defaultExecutionPlane", fieldType: str() },
+      { name: "effectiveExecutionPlane", fieldType: str() },
+      { name: "macosVerificationRequired", fieldType: bool() },
+      { name: "canonicalItonamiRepo", fieldType: str() },
+      { name: "awai60Decoupled", fieldType: bool() },
+      { name: "zeroShellEnforced", fieldType: bool() },
+      { name: "activeVmCount", fieldType: int() },
+      { name: "virtualDisplayReady", fieldType: bool() },
+      { name: "persistentBrowserSessionsReady", fieldType: bool() },
+      { name: "selectedVmId", fieldType: str() },
+      { name: "violations", fieldType: arr(str()) },
+      { name: "violationCodes", fieldType: arr(str()) },
+      { name: "rationale", fieldType: str() },
+    ]),
+    typeReferences: {},
+  },
 };

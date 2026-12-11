@@ -101,6 +101,18 @@ const PR_POLICY_RULES = [
   "P9",
   "P10",
 ] as const;
+const EXECUTION_PLANE_KINDS = [
+  "awai-vm-linux",
+  "desktop-macos",
+  "mobile-android",
+  "web-cloud",
+] as const;
+const AWAI_VM_PLANE_STATUSES = [
+  "active",
+  "provisioning",
+  "stopped",
+  "degraded",
+] as const;
 
 // ============================================================================
 // 1. Shared Property Types (SPTs)
@@ -1399,5 +1411,82 @@ export const upsertOrgOsdkAdoption = defineCreateOrModifyObjectAction({
     openPrCount: { required: true },
     localWorktreeCount: { required: true },
     updatedAt: { required: true },
+  },
+});
+
+// ============================================================================
+// 7. Awai VM-First & Canonical Itonami Execution Plane Policy (2 Object Types, 2 Actions)
+// ============================================================================
+
+export const awaiVmExecutionPolicy = defineObject({
+  apiName: "AwaiVmExecutionPolicy",
+  displayName: "Awai VM Execution Policy",
+  pluralDisplayName: "Awai VM Execution Policies",
+  primaryKeyPropertyApiName: "policyId",
+  titlePropertyApiName: "policyId",
+  properties: {
+    policyId: { type: "string", displayName: "Policy ID" },
+    defaultExecutionPlane: { type: "string", displayName: "Default Execution Plane" },
+    macosVerificationRequired: { type: "boolean", displayName: "macOS Verification Required" },
+    appleCodesignOnly: { type: "boolean", displayName: "Apple Codesign Only" },
+    canonicalItonamiRepo: { type: "string", displayName: "Canonical Itonami Repo" },
+    awai60Decoupled: { type: "boolean", displayName: "AWAI-60 Decoupled" },
+    limaHomeHint: { type: "string", displayName: "Lima Home Hint" },
+    zeroShellEnforced: { type: "boolean", displayName: "Zero-.sh Enforced" },
+    updatedAt: { type: "timestamp", displayName: "Updated At", sharedPropertyType: updatedAtSpt },
+  },
+});
+
+export const awaiVmExecutionPlaneRecord = defineObject({
+  apiName: "AwaiVmExecutionPlaneRecord",
+  displayName: "Awai VM Execution Plane Record",
+  pluralDisplayName: "Awai VM Execution Plane Records",
+  primaryKeyPropertyApiName: "vmId",
+  titlePropertyApiName: "name",
+  properties: {
+    vmId: { type: "string", displayName: "VM ID" },
+    name: { type: "string", displayName: "VM Name" },
+    guestArch: { type: "string", displayName: "Guest Architecture" },
+    coreEndpoint: { type: "string", displayName: "Itonami Core Endpoint" },
+    virtualDisplayEnabled: { type: "boolean", displayName: "Virtual Display Enabled" },
+    persistentBrowserSessionsEnabled: {
+      type: "boolean",
+      displayName: "Persistent Browser Sessions Enabled",
+    },
+    status: { type: "string", displayName: "VM Status" },
+  },
+});
+
+export const upsertAwaiVmExecutionPolicy = defineCreateOrModifyObjectAction({
+  objectType: awaiVmExecutionPolicy,
+  apiName: "upsert-awai-vm-execution-policy",
+  displayName: "Upsert Awai VM Execution Policy",
+  description:
+    "Create or update an AwaiVmExecutionPolicy enforcing Awai VM-first execution (macosVerificationRequired=false unless appleCodesignOnly) and owned-org canonical repositories.",
+  parameterConfiguration: {
+    defaultExecutionPlane: { required: true, allowedValues: oneOf(...EXECUTION_PLANE_KINDS) },
+    macosVerificationRequired: { required: true },
+    appleCodesignOnly: { required: false },
+    canonicalItonamiRepo: { required: true },
+    awai60Decoupled: { required: true },
+    limaHomeHint: { required: true },
+    zeroShellEnforced: { required: true },
+    updatedAt: { required: true },
+  },
+});
+
+export const registerAwaiVmExecutionPlane = defineCreateOrModifyObjectAction({
+  objectType: awaiVmExecutionPlaneRecord,
+  apiName: "register-awai-vm-execution-plane",
+  displayName: "Register Awai VM Execution Plane",
+  description:
+    "Register or update an AwaiVmExecutionPlaneRecord describing a Linux Awai VM execution node, virtual display, and persistent browser session capability.",
+  parameterConfiguration: {
+    name: { required: true },
+    guestArch: { required: true },
+    coreEndpoint: { required: true },
+    virtualDisplayEnabled: { required: true },
+    persistentBrowserSessionsEnabled: { required: true },
+    status: { required: true, allowedValues: oneOf(...AWAI_VM_PLANE_STATUSES) },
   },
 });

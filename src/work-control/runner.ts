@@ -10,6 +10,11 @@ import type { FoundryActionRequest } from "../osdk-host/action-path.ts";
 import type { InProcessFoundryHost, Json } from "../osdk-host/in-process-foundry.ts";
 import { updateEwmaTelemetry, type EwmaObservation } from "./estimator.ts";
 import {
+  DEFAULT_AWAI_VM_EXECUTION_POLICY,
+  type AwaiVmPlaneStatus,
+  type ExecutionPlaneKind,
+} from "./awai-vm-policy.ts";
+import {
   DEFAULT_WORKTREE_CAP,
   DEPLOY_EXECUTOR_KIND,
   evaluatePrAutonomyPolicy,
@@ -923,6 +928,76 @@ export async function upsertOrgOsdkAdoptionRecord(
       openPrCount: params.openPrCount,
       localWorktreeCount: params.localWorktreeCount,
       updatedAt: now,
+    },
+    options,
+  );
+}
+
+/**
+ * Upsert an AwaiVmExecutionPolicy via `upsert-awai-vm-execution-policy`.
+ */
+export async function upsertAwaiVmExecutionPolicyRecord(
+  ctx: WorkControlActionContext,
+  params: {
+    policyId?: string;
+    defaultExecutionPlane?: ExecutionPlaneKind;
+    macosVerificationRequired?: boolean;
+    appleCodesignOnly?: boolean;
+    canonicalItonamiRepo?: string;
+    awai60Decoupled?: boolean;
+    limaHomeHint?: string;
+    zeroShellEnforced?: boolean;
+    nowIso?: string;
+  } = {},
+  options?: ExecuteActionCheckedOptions,
+): Promise<ActionOutcome<Json, Json>> {
+  const now = params.nowIso ?? ctx.nowIso?.() ?? new Date().toISOString();
+  return await executeWorkControlAction(
+    ctx,
+    "upsert-awai-vm-execution-policy",
+    {
+      objectToCreateOrModifyParameter: params.policyId ?? DEFAULT_AWAI_VM_EXECUTION_POLICY.policyId,
+      defaultExecutionPlane: params.defaultExecutionPlane ?? DEFAULT_AWAI_VM_EXECUTION_POLICY.defaultExecutionPlane,
+      macosVerificationRequired:
+        params.macosVerificationRequired ?? DEFAULT_AWAI_VM_EXECUTION_POLICY.macosVerificationRequired,
+      ...(params.appleCodesignOnly !== undefined ? { appleCodesignOnly: params.appleCodesignOnly } : {}),
+      canonicalItonamiRepo: params.canonicalItonamiRepo ?? DEFAULT_AWAI_VM_EXECUTION_POLICY.canonicalItonamiRepo,
+      awai60Decoupled: params.awai60Decoupled ?? DEFAULT_AWAI_VM_EXECUTION_POLICY.awai60Decoupled,
+      limaHomeHint: params.limaHomeHint ?? DEFAULT_AWAI_VM_EXECUTION_POLICY.limaHomeHint,
+      zeroShellEnforced: params.zeroShellEnforced ?? DEFAULT_AWAI_VM_EXECUTION_POLICY.zeroShellEnforced,
+      updatedAt: now,
+    },
+    options,
+  );
+}
+
+/**
+ * Register or update an AwaiVmExecutionPlaneRecord via `register-awai-vm-execution-plane`.
+ */
+export async function registerAwaiVmExecutionPlaneRecord(
+  ctx: WorkControlActionContext,
+  params: {
+    vmId: string;
+    name: string;
+    guestArch: string;
+    coreEndpoint: string;
+    virtualDisplayEnabled: boolean;
+    persistentBrowserSessionsEnabled: boolean;
+    status: AwaiVmPlaneStatus;
+  },
+  options?: ExecuteActionCheckedOptions,
+): Promise<ActionOutcome<Json, Json>> {
+  return await executeWorkControlAction(
+    ctx,
+    "register-awai-vm-execution-plane",
+    {
+      objectToCreateOrModifyParameter: params.vmId,
+      name: params.name,
+      guestArch: params.guestArch,
+      coreEndpoint: params.coreEndpoint,
+      virtualDisplayEnabled: params.virtualDisplayEnabled,
+      persistentBrowserSessionsEnabled: params.persistentBrowserSessionsEnabled,
+      status: params.status,
     },
     options,
   );
