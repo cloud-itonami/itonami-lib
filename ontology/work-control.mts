@@ -29,6 +29,78 @@ const STAGES = [
 const BUFFER_COLORS = ["green", "yellow", "red"] as const;
 const AUTHORITY_TIERS = ["L2-auto", "L3-delegated", "L4-owner"] as const;
 const ACTOR_KINDS = ["human", "agent"] as const;
+const OWNED_ORGS = ["cloud-itonami", "network-awai", "kotoba-lang", "com-junkawasaki"] as const;
+const DEPLOY_TARGET_KINDS = [
+  "cloudflare-workers",
+  "cloudflare-pages",
+  "macos-tauri-app",
+  "android-apk-fdroid",
+  "mac-mini-lan-node",
+] as const;
+const DEPLOY_STAGES = [
+  "precheck",
+  "build",
+  "verify",
+  "deploy",
+  "live-readback",
+  "completed",
+  "rolled-back",
+] as const;
+const DELIVERY_STAGES = [
+  "plan",
+  "implement",
+  "test",
+  "review",
+  "ci",
+  "merge",
+  "deploy",
+  "verify",
+  "done",
+  "rolled-back",
+  "failed",
+] as const;
+const WORKTREE_STATES = ["clean", "dirty", "active", "reclaimed"] as const;
+const WORKTREE_GC_ELIGIBILITY = [
+  "eligible-merged",
+  "eligible-stale",
+  "protected-active",
+  "protected-dirty",
+  "protected-primary",
+  "reclaimed",
+] as const;
+const WORKTREE_ACTIONS = [
+  "register",
+  "inspect",
+  "allocate",
+  "sync",
+  "lock",
+  "unlock",
+  "reclaim",
+  "prune",
+] as const;
+const PR_AUTONOMY_DISPOSITIONS = [
+  "auto-merge",
+  "auto-undraft-and-merge",
+  "auto-remediate",
+  "auto-wait-upstream",
+  "auto-wait-ci",
+  "auto-hold-safety",
+  "auto-hold-editorial",
+  "deny-external",
+] as const;
+const PR_POLICY_RULES = [
+  "P0",
+  "P1",
+  "P2",
+  "P3",
+  "P4",
+  "P5",
+  "P6",
+  "P7",
+  "P8",
+  "P9",
+  "P10",
+] as const;
 
 // ============================================================================
 // 1. Shared Property Types (SPTs)
@@ -902,5 +974,430 @@ export const recordRoutingDecision = defineCreateObjectAction({
     executionMode: { required: true },
     authorityTier: { required: true, allowedValues: oneOf(...AUTHORITY_TIERS) },
     actorKind: { required: true, allowedValues: oneOf(...ACTOR_KINDS) },
+  },
+});
+
+// ============================================================================
+// 6. Delivery Pipeline, Zero-.sh Deploy, Worktree, Autonomous PR Governance,
+//    and Cross-Org OSDK Adoption Extensions (6 Object Types, 4 Links, 6 Actions)
+// ============================================================================
+
+export const deliveryStageRun = defineObject({
+  apiName: "DeliveryStageRun",
+  displayName: "Delivery Stage Run",
+  pluralDisplayName: "Delivery Stage Runs",
+  primaryKeyPropertyApiName: "deliveryStageRunId",
+  titlePropertyApiName: "deliveryStageRunId",
+  properties: {
+    deliveryStageRunId: { type: "string", displayName: "Delivery Stage Run ID" },
+    workItemId: { type: "string", displayName: "Work Item ID", sharedPropertyType: workItemIdSpt },
+    repoId: { type: "string", displayName: "Repository ID" },
+    org: { type: "string", displayName: "Organization" },
+    branchName: { type: "string", displayName: "Branch Name" },
+    stage: { type: "string", displayName: "Delivery Stage", sharedPropertyType: stageSpt },
+    previousStage: { type: "string", displayName: "Previous Stage" },
+    status: { type: "string", displayName: "Status" },
+    executorKind: { type: "string", displayName: "Executor Kind" },
+    entrypointPath: { type: "string", displayName: "Entrypoint Path" },
+    worktreeId: { type: "string", displayName: "Worktree ID" },
+    deployTargetId: { type: "string", displayName: "Deploy Target ID" },
+    prPolicyRunId: { type: "string", displayName: "PR Policy Run ID" },
+    startedAt: { type: "timestamp", displayName: "Started At" },
+    finishedAt: { type: "timestamp", displayName: "Finished At" },
+    waitMs: { type: "double", displayName: "Wait (ms)" },
+    touchMs: { type: "double", displayName: "Touch (ms)" },
+    receiptSha256: { type: "string", displayName: "Receipt SHA-256" },
+    actorId: { type: "string", displayName: "Actor ID" },
+    actorKind: { type: "string", displayName: "Actor Kind", sharedPropertyType: actorKindSpt },
+    updatedAt: { type: "timestamp", displayName: "Updated At", sharedPropertyType: updatedAtSpt },
+  },
+  implementsInterfaces: [
+    {
+      implements: workControlledEntity,
+      propertyMapping: [
+        { interfaceProperty: "workItemId", mapsTo: "workItemId" },
+        { interfaceProperty: "stage", mapsTo: "stage" },
+      ],
+    },
+  ],
+});
+
+export const deployPipelineTarget = defineObject({
+  apiName: "DeployPipelineTarget",
+  displayName: "Deploy Pipeline Target",
+  pluralDisplayName: "Deploy Pipeline Targets",
+  primaryKeyPropertyApiName: "targetId",
+  titlePropertyApiName: "displayName",
+  properties: {
+    targetId: { type: "string", displayName: "Target ID" },
+    displayName: { type: "string", displayName: "Display Name" },
+    repoId: { type: "string", displayName: "Repository ID" },
+    targetOrg: { type: "string", displayName: "Target Org" },
+    targetKind: { type: "string", displayName: "Target Kind" },
+    executorKind: { type: "string", displayName: "Executor Kind" },
+    entrypointPath: { type: "string", displayName: "Entrypoint Path" },
+    requiredPrechecksJson: { type: "string", displayName: "Required Prechecks JSON" },
+    rollbackRef: { type: "string", displayName: "Rollback Ref" },
+    liveReadbackEndpoint: { type: "string", displayName: "Live Readback Endpoint" },
+    authorityTier: { type: "string", displayName: "Authority Tier", sharedPropertyType: authorityTierSpt },
+    enabled: { type: "boolean", displayName: "Enabled" },
+    updatedAt: { type: "timestamp", displayName: "Updated At", sharedPropertyType: updatedAtSpt },
+  },
+});
+
+export const deployExecutionReceipt = defineObject({
+  apiName: "DeployExecutionReceipt",
+  displayName: "Deploy Execution Receipt",
+  pluralDisplayName: "Deploy Execution Receipts",
+  primaryKeyPropertyApiName: "receiptId",
+  titlePropertyApiName: "receiptId",
+  properties: {
+    receiptId: { type: "string", displayName: "Receipt ID" },
+    targetId: { type: "string", displayName: "Target ID" },
+    deploymentId: { type: "string", displayName: "Deployment ID" },
+    workItemId: { type: "string", displayName: "Work Item ID", sharedPropertyType: workItemIdSpt },
+    stage: { type: "string", displayName: "Deploy Stage", sharedPropertyType: stageSpt },
+    previousStage: { type: "string", displayName: "Previous Stage" },
+    executorKind: { type: "string", displayName: "Executor Kind" },
+    entrypointPath: { type: "string", displayName: "Entrypoint Path" },
+    precheckPassed: { type: "boolean", displayName: "Precheck Passed" },
+    status: { type: "string", displayName: "Status" },
+    touchMs: { type: "double", displayName: "Touch (ms)" },
+    waitMs: { type: "double", displayName: "Wait (ms)" },
+    artifactSha256: { type: "string", displayName: "Artifact SHA-256" },
+    liveReadbackStatus: { type: "string", displayName: "Live Readback Status" },
+    rollbackRef: { type: "string", displayName: "Rollback Ref" },
+    startedAt: { type: "timestamp", displayName: "Started At" },
+    finishedAt: { type: "timestamp", displayName: "Finished At" },
+    actorId: { type: "string", displayName: "Actor ID" },
+    actorKind: { type: "string", displayName: "Actor Kind", sharedPropertyType: actorKindSpt },
+  },
+  implementsInterfaces: [
+    {
+      implements: workControlledEntity,
+      propertyMapping: [
+        { interfaceProperty: "workItemId", mapsTo: "workItemId" },
+        { interfaceProperty: "stage", mapsTo: "stage" },
+      ],
+    },
+  ],
+});
+
+export const worktreeControlRecord = defineObject({
+  apiName: "WorktreeControlRecord",
+  displayName: "Worktree Control Record",
+  pluralDisplayName: "Worktree Control Records",
+  primaryKeyPropertyApiName: "worktreeId",
+  titlePropertyApiName: "branchName",
+  properties: {
+    worktreeId: { type: "string", displayName: "Worktree ID" },
+    hostId: { type: "string", displayName: "Host ID" },
+    repoId: { type: "string", displayName: "Repository ID" },
+    org: { type: "string", displayName: "Organization" },
+    worktreePath: { type: "string", displayName: "Worktree Path" },
+    branchName: { type: "string", displayName: "Branch Name" },
+    state: { type: "string", displayName: "Worktree State" },
+    gcEligibility: { type: "string", displayName: "GC Eligibility" },
+    diskKiB: { type: "integer", displayName: "Disk Usage (KiB)" },
+    linkedPrId: { type: "string", displayName: "Linked PR ID" },
+    linkedPrState: { type: "string", displayName: "Linked PR State" },
+    worktreeCap: { type: "integer", displayName: "Worktree Cap" },
+    lastAction: { type: "string", displayName: "Last Action" },
+    hasUncommittedChanges: { type: "boolean", displayName: "Has Uncommitted Changes" },
+    hasActiveSession: { type: "boolean", displayName: "Has Active Session" },
+    updatedAt: { type: "timestamp", displayName: "Updated At", sharedPropertyType: updatedAtSpt },
+  },
+});
+
+export const prGovernancePolicyRun = defineObject({
+  apiName: "PrGovernancePolicyRun",
+  displayName: "PR Governance Policy Run",
+  pluralDisplayName: "PR Governance Policy Runs",
+  primaryKeyPropertyApiName: "policyRunId",
+  titlePropertyApiName: "prId",
+  properties: {
+    policyRunId: { type: "string", displayName: "Policy Run ID" },
+    prId: { type: "string", displayName: "PR ID" },
+    repoId: { type: "string", displayName: "Repository ID" },
+    org: { type: "string", displayName: "Organization" },
+    prNumber: { type: "integer", displayName: "PR Number" },
+    policyVersion: { type: "string", displayName: "Policy Version" },
+    matchedRule: { type: "string", displayName: "Matched Policy Rule" },
+    disposition: { type: "string", displayName: "Disposition" },
+    requiresHumanDecision: { type: "boolean", displayName: "Requires Human Decision" },
+    scopeExcluded: { type: "boolean", displayName: "Scope Excluded" },
+    mutationRequested: { type: "boolean", displayName: "Mutation Requested" },
+    isDraft: { type: "boolean", displayName: "Is Draft" },
+    ciStatus: { type: "string", displayName: "CI Status" },
+    mergeable: { type: "boolean", displayName: "Mergeable" },
+    hasMergeConflicts: { type: "boolean", displayName: "Has Merge Conflicts" },
+    reviewState: { type: "string", displayName: "Review State" },
+    hasSafetyViolation: { type: "boolean", displayName: "Has Safety Violation" },
+    isEditorialSensitive: { type: "boolean", displayName: "Is Editorial Sensitive" },
+    waitingOnUpstream: { type: "boolean", displayName: "Waiting On Upstream" },
+    rationale: { type: "string", displayName: "Rationale" },
+    evaluatedAt: { type: "timestamp", displayName: "Evaluated At" },
+  },
+});
+
+export const orgOsdkAdoptionRecord = defineObject({
+  apiName: "OrgOsdkAdoptionRecord",
+  displayName: "Org OSDK Adoption Record",
+  pluralDisplayName: "Org OSDK Adoption Records",
+  primaryKeyPropertyApiName: "repoId",
+  titlePropertyApiName: "repoId",
+  properties: {
+    repoId: { type: "string", displayName: "Repository ID" },
+    org: { type: "string", displayName: "Organization" },
+    hasOntologyMts: { type: "boolean", displayName: "Has Ontology .mts" },
+    hasOsdkClient: { type: "boolean", displayName: "Has OSDK Client" },
+    shellScriptCount: { type: "integer", displayName: "Shell Script Count" },
+    osdkDeployReady: { type: "boolean", displayName: "OSDK Deploy Ready" },
+    openPrCount: { type: "integer", displayName: "Open PR Count" },
+    localWorktreeCount: { type: "integer", displayName: "Local Worktree Count" },
+    updatedAt: { type: "timestamp", displayName: "Updated At", sharedPropertyType: updatedAtSpt },
+  },
+});
+
+// Additional canonical kebab-case links for delivery, deploy, and worktree governance
+export const deployTargetReceiptsLink = defineLink({
+  apiName: "deploy-target-receipts",
+  one: {
+    object: deployPipelineTarget,
+    metadata: {
+      apiName: "receipts",
+      displayName: "Deploy Execution Receipt",
+      pluralDisplayName: "Deploy Execution Receipts",
+    },
+  },
+  toMany: {
+    object: deployExecutionReceipt,
+    metadata: {
+      apiName: "deployTarget",
+      displayName: "Deploy Pipeline Target",
+      pluralDisplayName: "Deploy Pipeline Targets",
+    },
+  },
+  manyForeignKeyProperty: "targetId",
+});
+
+export const workItemDeliveryStageRunsLink = defineLink({
+  apiName: "work-item-delivery-stage-runs",
+  one: {
+    object: workItem,
+    metadata: {
+      apiName: "deliveryStageRuns",
+      displayName: "Delivery Stage Run",
+      pluralDisplayName: "Delivery Stage Runs",
+    },
+  },
+  toMany: {
+    object: deliveryStageRun,
+    metadata: {
+      apiName: "workItem",
+      displayName: "Work Item",
+      pluralDisplayName: "Work Items",
+    },
+  },
+  manyForeignKeyProperty: "workItemId",
+});
+
+export const workItemDeployReceiptsLink = defineLink({
+  apiName: "work-item-deploy-receipts",
+  one: {
+    object: workItem,
+    metadata: {
+      apiName: "deployReceipts",
+      displayName: "Deploy Execution Receipt",
+      pluralDisplayName: "Deploy Execution Receipts",
+    },
+  },
+  toMany: {
+    object: deployExecutionReceipt,
+    metadata: {
+      apiName: "workItem",
+      displayName: "Work Item",
+      pluralDisplayName: "Work Items",
+    },
+  },
+  manyForeignKeyProperty: "workItemId",
+});
+
+export const repoWorktreeControlsLink = defineLink({
+  apiName: "repo-worktree-controls",
+  one: {
+    object: orgOsdkAdoptionRecord,
+    metadata: {
+      apiName: "worktrees",
+      displayName: "Worktree Control Record",
+      pluralDisplayName: "Worktree Control Records",
+    },
+  },
+  toMany: {
+    object: worktreeControlRecord,
+    metadata: {
+      apiName: "repoAdoption",
+      displayName: "Org OSDK Adoption Record",
+      pluralDisplayName: "Org OSDK Adoption Records",
+    },
+  },
+  manyForeignKeyProperty: "repoId",
+});
+
+// Additional canonical OSDK Actions (all validated via VALIDATE_ONLY -> VALIDATE_AND_EXECUTE)
+export const recordDeliveryStageRun = defineCreateOrModifyObjectAction({
+  objectType: deliveryStageRun,
+  apiName: "record-delivery-stage-run",
+  displayName: "Record Delivery Stage Run",
+  description:
+    "Create or update a DeliveryStageRun with zero-.sh executor enforcement, owned-org scope validation, and Touch/Wait accounting.",
+  parameterConfiguration: {
+    workItemId: { required: true },
+    repoId: { required: true },
+    org: { required: true },
+    branchName: { required: true },
+    stage: { required: true, allowedValues: oneOf(...DELIVERY_STAGES) },
+    previousStage: { required: false },
+    status: { required: true, allowedValues: oneOf("pending", "running", "passed", "failed", "rolled-back", "skipped") },
+    executorKind: { required: true },
+    entrypointPath: { required: true },
+    worktreeId: { required: false },
+    deployTargetId: { required: false },
+    prPolicyRunId: { required: false },
+    startedAt: { required: true },
+    finishedAt: { required: false },
+    waitMs: { required: true },
+    touchMs: { required: true },
+    receiptSha256: { required: false },
+    actorId: { required: true },
+    actorKind: { required: true, allowedValues: oneOf(...ACTOR_KINDS) },
+    updatedAt: { required: true },
+  },
+});
+
+export const registerDeployTarget = defineCreateOrModifyObjectAction({
+  objectType: deployPipelineTarget,
+  apiName: "register-deploy-target",
+  displayName: "Register Deploy Target",
+  description:
+    "Declare a zero-.sh OSDK deploy target (Cloudflare Workers/Pages, macOS Tauri .app, Android APK/F-Droid, Mac mini LAN node) with fail-closed shell rejection.",
+  parameterConfiguration: {
+    displayName: { required: true },
+    repoId: { required: true },
+    targetOrg: { required: true, allowedValues: oneOf(...OWNED_ORGS) },
+    targetKind: { required: true, allowedValues: oneOf(...DEPLOY_TARGET_KINDS) },
+    executorKind: { required: true },
+    entrypointPath: { required: true },
+    requiredPrechecksJson: { required: true },
+    rollbackRef: { required: true },
+    liveReadbackEndpoint: { required: false },
+    authorityTier: { required: true, allowedValues: oneOf(...AUTHORITY_TIERS) },
+    enabled: { required: true },
+    updatedAt: { required: true },
+  },
+});
+
+export const executeDeployStage = defineCreateObjectAction({
+  objectType: deployExecutionReceipt,
+  apiName: "execute-deploy-stage",
+  displayName: "Execute Deploy Stage",
+  description:
+    "Execute and receipt an ordered zero-.sh deploy stage (precheck -> build -> verify -> deploy -> live-readback -> completed | rolled-back) with fail-closed precheck and SHA-256 verification.",
+  primaryKeyOption: "userInput",
+  parameterConfiguration: {
+    receiptId: { required: true },
+    targetId: { required: true },
+    deploymentId: { required: true },
+    workItemId: { required: true },
+    stage: { required: true, allowedValues: oneOf(...DEPLOY_STAGES) },
+    previousStage: { required: false },
+    executorKind: { required: true },
+    entrypointPath: { required: true },
+    precheckPassed: { required: true },
+    status: { required: true, allowedValues: oneOf("passed", "failed", "rolled-back") },
+    touchMs: { required: true },
+    waitMs: { required: true },
+    artifactSha256: { required: false },
+    liveReadbackStatus: { required: true, allowedValues: oneOf("pending", "healthy", "degraded", "failed", "rolled-back") },
+    rollbackRef: { required: false },
+    startedAt: { required: true },
+    finishedAt: { required: true },
+    actorId: { required: true },
+    actorKind: { required: true, allowedValues: oneOf(...ACTOR_KINDS) },
+  },
+});
+
+export const recordWorktreeAction = defineCreateOrModifyObjectAction({
+  objectType: worktreeControlRecord,
+  apiName: "record-worktree-action",
+  displayName: "Record Worktree Action",
+  description:
+    "Record local worktree lifecycle state, enforce TOC worktree cap (default 50), and fail closed on reclaiming dirty or active worktrees.",
+  parameterConfiguration: {
+    hostId: { required: true },
+    repoId: { required: true },
+    org: { required: true },
+    worktreePath: { required: true },
+    branchName: { required: true },
+    state: { required: true, allowedValues: oneOf(...WORKTREE_STATES) },
+    gcEligibility: { required: true, allowedValues: oneOf(...WORKTREE_GC_ELIGIBILITY) },
+    diskKiB: { required: true },
+    linkedPrId: { required: false },
+    linkedPrState: { required: false, allowedValues: oneOf("open", "merged", "closed", "none") },
+    worktreeCap: { required: true },
+    lastAction: { required: true, allowedValues: oneOf(...WORKTREE_ACTIONS) },
+    hasUncommittedChanges: { required: true },
+    hasActiveSession: { required: true },
+    updatedAt: { required: true },
+  },
+});
+
+export const evaluatePrAutonomy = defineCreateObjectAction({
+  objectType: prGovernancePolicyRun,
+  apiName: "evaluate-pr-autonomy",
+  displayName: "Evaluate PR Autonomy",
+  description:
+    "Evaluate and record an autonomous-pr-policy-v1 (P0..P10) PR governance run with fail-closed ScopeExclusionPolicy and requiresHumanDecision=false.",
+  primaryKeyOption: "userInput",
+  parameterConfiguration: {
+    policyRunId: { required: true },
+    prId: { required: true },
+    repoId: { required: true },
+    org: { required: true },
+    prNumber: { required: true },
+    policyVersion: { required: true, allowedValues: oneOf("autonomous-pr-policy-v1") },
+    matchedRule: { required: true, allowedValues: oneOf(...PR_POLICY_RULES) },
+    disposition: { required: true, allowedValues: oneOf(...PR_AUTONOMY_DISPOSITIONS) },
+    requiresHumanDecision: { required: true },
+    scopeExcluded: { required: true },
+    mutationRequested: { required: true },
+    isDraft: { required: true },
+    ciStatus: { required: true, allowedValues: oneOf("passing", "failing", "pending", "running", "unknown") },
+    mergeable: { required: true },
+    hasMergeConflicts: { required: true },
+    reviewState: { required: true, allowedValues: oneOf("approved", "changes-requested", "commented", "pending", "none") },
+    hasSafetyViolation: { required: true },
+    isEditorialSensitive: { required: true },
+    waitingOnUpstream: { required: true },
+    rationale: { required: true },
+    evaluatedAt: { required: true },
+  },
+});
+
+export const upsertOrgOsdkAdoption = defineCreateOrModifyObjectAction({
+  objectType: orgOsdkAdoptionRecord,
+  apiName: "upsert-org-osdk-adoption",
+  displayName: "Upsert Org OSDK Adoption",
+  description:
+    "Record repository-level OSDK adoption metrics across cloud-itonami and network-awai for Dijkstra migration planning.",
+  parameterConfiguration: {
+    org: { required: true },
+    hasOntologyMts: { required: true },
+    hasOsdkClient: { required: true },
+    shellScriptCount: { required: true },
+    osdkDeployReady: { required: true },
+    openPrCount: { required: true },
+    localWorktreeCount: { required: true },
+    updatedAt: { required: true },
   },
 });

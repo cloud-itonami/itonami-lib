@@ -31,7 +31,7 @@ import {
 } from "@itonami/series-app/work-control";
 
 test("isomorphic engines use zero Node built-ins for browser/WebView portability", async () => {
-  for (const file of ["estimator.ts", "toc-dbr.ts", "dijkstra.ts"]) {
+  for (const file of ["estimator.ts", "toc-dbr.ts", "dijkstra.ts", "delivery-control.ts"]) {
     const src = await readFile(new URL(`../src/work-control/${file}`, import.meta.url), "utf8");
     assert.equal(/\bfrom\s+["']node:/.test(src), false, `${file} must remain zero-dep isomorphic`);
   }

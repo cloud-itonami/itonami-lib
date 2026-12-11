@@ -237,4 +237,160 @@ export const WORK_CONTROL_QUERY_TYPES: Record<string, WireQueryType> = {
     ]),
     typeReferences: {},
   },
+
+  evaluateWorktreeGc: {
+    apiName: "evaluateWorktreeGc",
+    displayName: "Evaluate Worktree GC",
+    description:
+      "Evaluate local WorktreeControlRecord entries against the TOC worktree cap (default 50), rank clean reclaimable candidates, and protect dirty/active worktrees fail-closed.",
+    rid: "ri.function-registry.yataverse.function.itonami-work-control.evaluateWorktreeGc",
+    version: "1.0.0",
+    parameters: {
+      hostId: {
+        description: "Optional host ID filter (e.g. '21mbp'); evaluates all hosts when omitted.",
+        dataType: opt(str()),
+        required: false,
+      },
+      worktreeCap: {
+        description: "Optional TOC worktree cap override (defaults to 50).",
+        dataType: opt(int()),
+        required: false,
+      },
+    },
+    output: struct([
+      { name: "hostId", fieldType: str() },
+      { name: "totalWorktrees", fieldType: int() },
+      { name: "worktreeCap", fieldType: int() },
+      { name: "capExceeded", fieldType: bool() },
+      { name: "atOrOverCap", fieldType: bool() },
+      { name: "overCapBy", fieldType: int() },
+      { name: "cleanReclaimableCount", fieldType: int() },
+      { name: "dirtyCount", fieldType: int() },
+      { name: "activeCount", fieldType: int() },
+      { name: "reclaimableDiskKiB", fieldType: int() },
+      { name: "recommendedReclaimIds", fieldType: arr(str()) },
+      { name: "protectedWorktreeIds", fieldType: arr(str()) },
+      {
+        name: "candidates",
+        fieldType: arr(
+          struct([
+            { name: "worktreeId", fieldType: str() },
+            { name: "repoId", fieldType: str() },
+            { name: "branchName", fieldType: str() },
+            { name: "gcEligibility", fieldType: str() },
+            { name: "diskKiB", fieldType: int() },
+            { name: "linkedPrId", fieldType: str() },
+            { name: "priorityRank", fieldType: int() },
+            { name: "expectedGcDelayMs", fieldType: dbl() },
+          ]),
+        ),
+      },
+    ]),
+    typeReferences: {},
+  },
+
+  computeOrgOsdkDijkstraPlan: {
+    apiName: "computeOrgOsdkDijkstraPlan",
+    displayName: "Compute Org OSDK Dijkstra Plan",
+    description:
+      "Compute Dijkstra shortest-path OSDK migration priorities and single-constraint TOC bottleneck across cloud-itonami and network-awai repositories.",
+    rid: "ri.function-registry.yataverse.function.itonami-work-control.computeOrgOsdkDijkstraPlan",
+    version: "1.0.0",
+    parameters: {
+      orgs: {
+        description: "Optional list of owned orgs to plan (defaults to ['cloud-itonami', 'network-awai']).",
+        dataType: opt(arr(str())),
+        required: false,
+      },
+    },
+    output: struct([
+      { name: "targetOrgs", fieldType: arr(str()) },
+      { name: "totalOwnedRepos", fieldType: int() },
+      { name: "fullyAdoptedRepos", fieldType: int() },
+      { name: "excludedExternalRepos", fieldType: arr(str()) },
+      { name: "tocBottleneck", fieldType: str() },
+      { name: "tocBottleneckReason", fieldType: str() },
+      { name: "totalShellScripts", fieldType: int() },
+      { name: "totalOpenPrs", fieldType: int() },
+      { name: "totalLocalWorktrees", fieldType: int() },
+      {
+        name: "orgSummaries",
+        fieldType: arr(
+          struct([
+            { name: "org", fieldType: str() },
+            { name: "repoCount", fieldType: int() },
+            { name: "fullyAdoptedCount", fieldType: int() },
+            { name: "avgAdoptionScorePct", fieldType: dbl() },
+            { name: "shellScriptCount", fieldType: int() },
+            { name: "openPrCount", fieldType: int() },
+            { name: "localWorktreeCount", fieldType: int() },
+          ]),
+        ),
+      },
+      {
+        name: "migrationQueue",
+        fieldType: arr(
+          struct([
+            { name: "repoId", fieldType: str() },
+            { name: "org", fieldType: str() },
+            { name: "fullyAdopted", fieldType: bool() },
+            { name: "adoptionScorePct", fieldType: int() },
+            { name: "missingSteps", fieldType: arr(str()) },
+            { name: "nextStep", fieldType: str() },
+            { name: "shellScriptCount", fieldType: int() },
+            { name: "openPrCount", fieldType: int() },
+            { name: "localWorktreeCount", fieldType: int() },
+            { name: "expectedMigrationDelayMs", fieldType: dbl() },
+            { name: "dijkstraPath", fieldType: arr(str()) },
+            { name: "priorityRank", fieldType: int() },
+          ]),
+        ),
+      },
+    ]),
+    typeReferences: {},
+  },
+
+  computeNextEngineeringPlan: {
+    apiName: "computeNextEngineeringPlan",
+    displayName: "Compute Next Engineering Plan",
+    description:
+      "Combine local worktree cap pressure, open PR governance runs, pending zero-.sh deploys, and cross-org OSDK adoption gaps via TOC + Dijkstra shortest-expected-delay.",
+    rid: "ri.function-registry.yataverse.function.itonami-work-control.computeNextEngineeringPlan",
+    version: "1.0.0",
+    parameters: {
+      hostId: {
+        description: "Optional local host ID filter (e.g. '21mbp').",
+        dataType: opt(str()),
+        required: false,
+      },
+      worktreeCap: {
+        description: "Optional TOC worktree cap override (defaults to 50).",
+        dataType: opt(int()),
+        required: false,
+      },
+      orgs: {
+        description: "Optional list of owned orgs for OSDK adoption gap planning.",
+        dataType: opt(arr(str())),
+        required: false,
+      },
+    },
+    output: struct([
+      { name: "activeConstraint", fieldType: str() },
+      { name: "requiresHumanDecision", fieldType: bool() },
+      { name: "hasNextAction", fieldType: bool() },
+      { name: "nextActionJson", fieldType: str() },
+      { name: "runnerUpActionJson", fieldType: str() },
+      { name: "rankedQueueCount", fieldType: int() },
+      { name: "prunedCount", fieldType: int() },
+      { name: "prunedReasons", fieldType: arr(str()) },
+      { name: "worktreeCount", fieldType: int() },
+      { name: "worktreeCap", fieldType: int() },
+      { name: "worktreeCapExceeded", fieldType: bool() },
+      { name: "failingCiPrCount", fieldType: int() },
+      { name: "readyDeployCount", fieldType: int() },
+      { name: "mergeablePrCount", fieldType: int() },
+      { name: "osdkMigrationGapCount", fieldType: int() },
+    ]),
+    typeReferences: {},
+  },
 };

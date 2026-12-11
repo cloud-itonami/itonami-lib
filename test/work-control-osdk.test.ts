@@ -51,7 +51,7 @@ import {
 const runFile = promisify(execFile);
 const j = (...parts: string[]) => parts.join("");
 
-test("work-control ontology compiles all 9 objects, 2 interfaces, 10 links, 7+ actions, and 4 queries", async () => {
+test("work-control ontology compiles all 15 objects, 2 interfaces, 14 links, 17 actions, and 7 queries (backwards-compatible superset)", async () => {
   const { ontology } = JSON.parse(
     await readFile(new URL("../.generated/work-control-ontology.json", import.meta.url), "utf8"),
   );
@@ -62,44 +62,57 @@ test("work-control ontology compiles all 9 objects, 2 interfaces, 10 links, 7+ a
   assert.deepEqual(Object.keys(ontology.interfaceTypes).sort(), ["ConstrainedResource", "WorkControlledEntity"]);
   assert.deepEqual(Object.keys($Interfaces).sort(), ["ConstrainedResource", "WorkControlledEntity"]);
 
-  // 2. 9 canonical PascalCase Object Types
+  // 2. 15 canonical PascalCase Object Types (9 original PR #17 + 6 delivery/deploy/worktree/PR/adoption extensions)
   const expectedObjects = [
     "ComputeNode",
+    "DeliveryStageRun",
+    "DeployExecutionReceipt",
+    "DeployPipelineTarget",
     "ExecutionRun",
     "InferenceRail",
+    "OrgOsdkAdoptionRecord",
+    "PrGovernancePolicyRun",
     "RoutingDecision",
     "StageEstimateBaseline",
     "StageTransition",
     "TocConstraintDrum",
     "WorkItem",
     "WorkerProfile",
+    "WorktreeControlRecord",
   ];
   assert.deepEqual(Object.keys(ontology.objectTypes).sort(), expectedObjects);
   assert.deepEqual(Object.keys($Objects).sort(), expectedObjects);
 
-  // 3. 10 canonical kebab-case Link Types
+  // 3. 14 canonical kebab-case Link Types (10 original + 4 delivery/deploy/worktree links)
   assert.deepEqual(Object.keys(ontology.linkTypes).sort(), [
+    "deploy-target-receipts",
     "drum-work-items",
     "node-rails",
     "node-runs",
     "rail-runs",
+    "repo-worktree-controls",
     "run-transitions",
     "work-item-children",
+    "work-item-delivery-stage-runs",
+    "work-item-deploy-receipts",
     "work-item-routing-decisions",
     "work-item-runs",
     "work-item-transitions",
     "worker-runs",
   ]);
 
-  // 4. 4 canonical $Queries
+  // 4. 7 canonical $Queries (4 original + 3 delivery/worktree/adoption queries)
   assert.deepEqual(Object.keys($Queries).sort(), [
     "computeDijkstraWorkRoute",
     "computeFlowEfficiencyReport",
+    "computeNextEngineeringPlan",
+    "computeOrgOsdkDijkstraPlan",
     "estimateWorkItemStages",
     "evaluateTocDrumAndBuffers",
+    "evaluateWorktreeGc",
   ]);
 
-  // 5. All 7 canonical domain Actions present
+  // 5. All original 7 + 6 new domain Actions present
   for (const requiredAction of [
     "estimateAndGateWorkItem",
     "decomposeWorkItem",
@@ -108,6 +121,12 @@ test("work-control ontology compiles all 9 objects, 2 interfaces, 10 links, 7+ a
     "completeExecutionRun",
     "updateRailAndNodeTelemetry",
     "rebalanceTocDrum",
+    "recordDeliveryStageRun",
+    "registerDeployTarget",
+    "executeDeployStage",
+    "recordWorktreeAction",
+    "evaluatePrAutonomy",
+    "upsertOrgOsdkAdoption",
   ]) {
     assert.ok(requiredAction in $Actions, `missing action ${requiredAction}`);
   }
@@ -130,6 +149,12 @@ test("work-control ontology compiles all 9 objects, 2 interfaces, 10 links, 7+ a
     "complete-execution-run",
     "update-rail-and-node-telemetry",
     "rebalance-toc-drum",
+    "record-delivery-stage-run",
+    "register-deploy-target",
+    "execute-deploy-stage",
+    "record-worktree-action",
+    "evaluate-pr-autonomy",
+    "upsert-org-osdk-adoption",
   ]) {
     assert.ok(kebabAction in ontology.actionTypes, `missing IR action ${kebabAction}`);
   }
