@@ -1,0 +1,33 @@
+(version 1)
+(allow default)
+
+; Limit access to user data, mounted data volumes and per-user caches.
+(deny file-read-data
+    (require-all
+      (require-any (subpath "/Users") (subpath "/Volumes") (subpath "/private/var/folders"))
+      (require-not (require-any
+        (subpath (param "RUN"))
+        (subpath (param "JDK"))
+        (subpath (param "SDK_BUILD_TOOLS_36_0"))
+        (subpath (param "SDK_BUILD_TOOLS_36_1"))
+        (subpath (param "SDK_PLATFORM_36"))
+        (subpath (param "SDK_PLATFORM_37"))
+        (subpath (param "SDK_NDK"))
+        (subpath (param "SDK_LICENSES"))
+        (subpath (param "RUST_TOOLCHAIN"))
+        (literal (param "RUSTUP_BIN"))
+        (literal (param "PNPM"))
+        (literal (param "NODE_BIN"))))))
+(deny file-write*
+    (require-not (require-any (subpath (param "RUN")) (literal "/dev/null") (literal "/dev/tty"))))
+(deny file-write* (literal (string-append (param "RUN") "/source-evidence.json")))
+(deny file-read-data file-write*
+    (regex #"\.([jJ][kK][sS]|[kK][eE][yY][sS][tT][oO][rR][eE]|[pP]12|[pP][fF][xX]|[kK][eE][yY])$" #"/apksigner\.jar$")
+    (subpath "/Library/Keychains") (subpath "/System/Library/Keychains"))
+(deny file-read-data file-write*
+    (require-all (regex #"\.[pP][eE][mM]$") (require-not (literal "/private/etc/ssl/cert.pem"))))
+(deny process-exec (regex #"/(keytool|jarsigner|apksigner|codesign|security|openssl|gpg|gpg2|ssh-keygen|cosign|minisign|signapk)(\.exe)?$"))
+(deny process-exec (require-all (regex #"/adb(\.exe)?$")
+    (require-not (require-any (literal (string-append (param "RUN") "/bin/adb"))
+                              (literal (string-append (param "RUN") "/sdk/platform-tools/adb"))))))
+(deny mach-lookup (global-name "com.apple.securityd") (global-name "com.apple.secd"))

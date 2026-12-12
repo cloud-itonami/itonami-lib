@@ -15,7 +15,8 @@
     "test": "pnpm run generate && vitest run",
     "build": "pnpm run check && vite build",
     "preview": "vite preview",
-    "tauri:stage": "node scripts/stage-tauri.mts"
+    "tauri:stage": "node scripts/stage-tauri.mts",
+    "android:qa-unsigned-release": "/bin/bash scripts/android-qa/run.sh"
   },
   "dependencies": {
     "@osdk/api": "2.96.0",
