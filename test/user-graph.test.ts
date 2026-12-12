@@ -209,3 +209,35 @@ test("two independent stores exchange only sealed packs via loopback PUT, proof 
   await assert.rejects(two.receive(next, options));
   assert.equal(two.version(), next);
 });
+
+test("portable CAR requires an independently selected digest and passes domain checks before adoption", async () => {
+  const source = await openUserGraph(device());
+  const writer = source.client("manimani", [g.collection]);
+  const id = await writer.replace(g.collection, [fact], null);
+  const pack = source.exportPack();
+  const dest = device(),
+    reader = await openUserGraph({
+      ...dest,
+      validateRow(row) {
+        if (row.payload !== fact.payload) throw Error("schema");
+      },
+    });
+  await assert.rejects(reader.importPack("0".repeat(64), pack.bytes), /DIGEST/);
+  await reader.importPack(id, pack.bytes);
+  pack.bytes[0] ^= 1;
+  assert.equal(hash(source.exportPack().bytes), id);
+  const next = await writer.replace(
+    g.collection,
+    [{ ...fact, payload: "malformed" }],
+    id,
+  );
+  await assert.rejects(
+    reader.importPack(next, source.exportPack().bytes),
+    /schema/,
+  );
+  assert.equal((await openUserGraph(dest)).version(), id);
+  assert.equal(reader.client("genjitsu", [g.collection]).rows().length, 1);
+  assert.equal("exportPack" in writer, false);
+  reader.lock();
+  assert.throws(() => reader.exportPack(), /LOCKED/);
+});

@@ -55,6 +55,8 @@ export type UserGraphStore = {
 export type UserGraphOptions = {
   userKey: Uint8Array;
   store: UserGraphStore;
+  // Domain schema validation after authentication, before adopting a local or incoming revision.
+  validateRow?: (row: Readonly<UserRow>) => void;
   // Caller is the trusted host, not the guest. Deny unknown app identities and collections.
   allowed: (app: string, collection: string, operation: Permission) => boolean;
 };
@@ -115,6 +117,7 @@ export async function openUserGraph({
   userKey,
   store,
   allowed,
+  validateRow,
 }: UserGraphOptions) {
   requireOk(
     userKey instanceof Uint8Array && userKey.length === 32,
@@ -185,6 +188,7 @@ export async function openUserGraph({
     );
     for (const f of next) {
       check(f);
+      validateRow?.(Object.freeze({ ...f }));
       requireOk(
         isId(f.collection) &&
           isId(f.producer) &&
@@ -235,6 +239,8 @@ export async function openUserGraph({
             : app,
       });
     }
+    if (validateRow)
+      for (const row of next) validateRow(Object.freeze({ ...row }));
     // Every revision gets a distinct row key, including concurrent writers with the same parent.
     const epoch = hex(randomBytes(32)),
       h = hostFor(await hkdfSha256(key, "revision/" + epoch));
@@ -365,6 +371,20 @@ export async function openUserGraph({
     version() {
       live();
       return head;
+    },
+    // Explicit host file operations use the same envelope, identity, CAS and ancestry as the broker.
+    exportPack() {
+      live();
+      requireOk(car && head, "GRAPH_EMPTY");
+      return { id: head, bytes: car.slice() };
+    },
+    async importPack(id: string, bytes: Uint8Array) {
+      live();
+      requireOk(
+        digest(id) && bytes instanceof Uint8Array && bytes.length <= PACK_LIMIT,
+      );
+      const input = bytes.slice();
+      return exclusive(() => load(input, id, false));
     },
     async publish(options: PinClientOptions) {
       live();
