@@ -117,3 +117,11 @@ await compileAndGenerate({
   queryTypes: WORK_CONTROL_QUERY_TYPES as unknown as FullMetadata["queryTypes"],
   emitEmbeddedIrExportName: "WORK_CONTROL_ONTOLOGY_IR_JSON",
 });
+
+await compileAndGenerate({
+  inputRelativePath: "ontology/user-graph.mts",
+  ontologyFileName: "user-graph.json",
+  sdkDirName: "user-graph-sdk",
+  packageName: "itonami-user-graph/1",
+  emitEmbeddedIrExportName: "USER_GRAPH_IR",
+});
