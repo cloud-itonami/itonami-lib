@@ -1,9 +1,8 @@
 name: ci
+# Manual only: the checks run from .awai/ci.json on the Awai VM plane (AWAI-4466).
 on:
-  pull_request: {}
-  push:
-    branches: [main]
-  workflow_dispatch: {}
+  workflow_dispatch:
+
 permissions:
   contents: read
 jobs:
