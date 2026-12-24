@@ -1,0 +1,50 @@
+{
+  "schema": "awai-repo-ci.v1",
+  "image": "awai-ci-node24:20261216",
+  "jobs": [
+    {
+      "id": "node",
+      "install": [
+        "pnpm install --frozen-lockfile",
+        "fx=/awai-store/pilot/app-itonami-cloud-itonami-isco-2423; mkdir -p $fx/app; printf '%s\\n' '[{:itonami.blueprint/id \"cloud-itonami-isco-2423\"' ' :itonami.blueprint/name \"Community Careers Practice\"' ' :itonami.blueprint/isco-08 \"2423\"' ' :itonami.blueprint/license \"AGPL-3.0-or-later\"}]' > $fx/blueprint.edn; echo '{\"version\":\"0.1.0\"}' > $fx/app/package.json; node bin/itonami-app.ts init $fx --repo cloud-itonami-isco-2423 --lib-path /w; git -C $fx init -q && git -C $fx add . && git -C $fx -c user.name=ci -c user.email=ci@example.invalid commit -q -m fixture"
+      ],
+      "steps": [
+        {
+          "id": "typecheck",
+          "run": "pnpm typecheck"
+        },
+        {
+          "id": "test",
+          "run": "pnpm test",
+          "timeoutSec": 1800
+        },
+        {
+          "id": "public",
+          "run": "node scripts/check-public.ts"
+        },
+        {
+          "id": "pilot-app-test",
+          "run": "cd /awai-store/pilot/app-itonami-cloud-itonami-isco-2423/app && node /w/bin/itonami-app.ts test"
+        }
+      ]
+    },
+    {
+      "id": "osdk-react-template",
+      "workdir": "templates/osdk-react",
+      "memoryMiB": 4096,
+      "install": [
+        "pnpm install --frozen-lockfile"
+      ],
+      "steps": [
+        {
+          "id": "test",
+          "run": "pnpm test"
+        },
+        {
+          "id": "build",
+          "run": "pnpm run build"
+        }
+      ]
+    }
+  ]
+}
