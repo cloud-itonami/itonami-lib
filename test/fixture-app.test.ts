@@ -46,6 +46,18 @@ test("the pilot identity passes every app check", async (t) => {
   assert.match(r.out, /fail 0/);
 });
 
+test("an app without app/app-descriptor.json fails the app checks", async (t) => {
+  const app = await fixture(t, "cloud-itonami-unspsc-43", `[{:itonami.blueprint/id "cloud-itonami-unspsc-43"
+  :itonami.blueprint/name "Fixture Segment"
+  :itonami.blueprint/unspsc-segment "43"
+  :itonami.blueprint/license "AGPL-3.0-or-later"}]
+`);
+  await rm(join(app, "app-descriptor.json"));
+  const r = appTest(app);
+  assert.notEqual(r.status, 0);
+  assert.match(r.out, /app-descriptor\.json is missing/);
+});
+
 test("a new restricted-wasm-v1 app passes every app check", async (t) => {
   const app = await fixture(t, "cloud-itonami-unspsc-43", `[{:itonami.blueprint/id "cloud-itonami-unspsc-43"
   :itonami.blueprint/name "Fixture Segment"
