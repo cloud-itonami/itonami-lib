@@ -2,7 +2,8 @@
 // itonami-app: the one command a classification-series repository runs.
 //   itonami-app init [repo-root] [--repo <name>] [--lib-rev <sha> | --lib-path <dir>] [--no-icons] [--migrate]
 //   itonami-app build            (in app/) write dist/ and dist/release.json
-//   itonami-app test             (in app/) build, then this lib's checks of the repository
+//   itonami-app pins [repo-root] compare the seven places that pin this lib; fetches and builds nothing
+//   itonami-app test             (in app/) compare the pins, build, then this lib's checks of the repository
 //   itonami-app android          (in app/) build the debug APK and verify it
 //   itonami-app verify-apk <apk> (in app/) verify an APK against this app
 //   itonami-app uiux-eval [dir]  run canonical UIUX & responsive OSDK evaluation
@@ -10,10 +11,9 @@ import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { build } from "../scripts/build.ts";
 
 const [command, ...args] = process.argv.slice(2);
-const usage = "usage: itonami-app <init|build|test|android|verify-apk|uiux-eval> [...]";
+const usage = "usage: itonami-app <init|build|pins|test|android|verify-apk|uiux-eval> [...]";
 
 async function main() {
   switch (command) {
@@ -25,12 +25,22 @@ async function main() {
       return 0;
     }
     case "build": {
+      const { build } = await import("../scripts/build.ts");
       const { identity, release } = await build(resolve(args[0] ?? "."));
       console.log(`${identity.title} (${identity.id}) static build: ${Object.keys(release.files).length} pinned files from ${Object.keys(release.sources).length} sources`);
       return 0;
     }
+    case "pins": {
+      const { checkPins } = await import("../scripts/pins.ts");
+      console.log(`all seven places pin ${checkPins(resolve(args[0] ?? "."))}`);
+      return 0;
+    }
     case "test": {
       const app = resolve(args[0] ?? ".");
+      const { checkPins, isLocalFixture } = await import("../scripts/pins.ts");
+      const repo = resolve(app, "..");
+      console.log(isLocalFixture(repo) ? "pins: a lib fixture with a local path dependency, no commit to compare" : `pins ${checkPins(repo)}`);
+      const { build } = await import("../scripts/build.ts");
       const { identity } = await build(app);
       console.log(`built ${identity.id}`);
       const dir = fileURLToPath(new URL("../test/app/", import.meta.url));

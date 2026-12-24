@@ -22,6 +22,11 @@ jobs:
       - run: echo "npm_config_store_dir=$RUNNER_TEMP/pnpm-store" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
+      # Before anything is fetched: the seven places that pin this lib must name
+      # one commit. The checker reads text only and comes from this lib's main.
+      - uses: actions/checkout@v4
+        with: { repository: cloud-itonami/itonami-lib, path: .itonami-lib-pins, sparse-checkout: scripts/pins.ts, sparse-checkout-cone-mode: false, persist-credentials: false }
+      - run: node .itonami-lib-pins/scripts/pins.ts . && rm -rf .itonami-lib-pins
       - run: pnpm install --frozen-lockfile
         working-directory: app
       - run: pnpm test
