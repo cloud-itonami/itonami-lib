@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 
 const LIB = fileURLToPath(new URL("../", import.meta.url));
 const CLI = join(LIB, "bin/itonami-app.ts");
+const INSTALLED = join(LIB, "dist/bin/itonami-app.js");
 const git = (dir, ...args) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { stdio: "pipe" });
 
 async function fixture(t, source, blueprint, { existing = false } = {}) {
@@ -30,8 +31,8 @@ async function fixture(t, source, blueprint, { existing = false } = {}) {
   return join(repo, "app");
 }
 
-function appTest(app) {
-  const r = spawnSync(process.execPath, [CLI, "test"], { cwd: app, encoding: "utf8", env: { ...process.env, NODE_TEST_CONTEXT: undefined } });
+function appTest(app, cli = CLI) {
+  const r = spawnSync(process.execPath, [cli, "test"], { cwd: app, encoding: "utf8", env: { ...process.env, NODE_TEST_CONTEXT: undefined } });
   return { status: r.status, out: r.stdout + r.stderr };
 }
 
@@ -41,9 +42,12 @@ test("the pilot identity passes every app check", async (t) => {
   :itonami.blueprint/isco-08 "2423"
   :itonami.blueprint/license "AGPL-3.0-or-later"}]
 `, { existing: true });
-  const r = appTest(app);
-  assert.equal(r.status, 0, r.out);
-  assert.match(r.out, /fail 0/);
+  // From source, and compiled as an app installs it.
+  for (const cli of [CLI, INSTALLED]) {
+    const r = appTest(app, cli);
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.out, /fail 0/);
+  }
 });
 
 test("an app without app/app-descriptor.json fails the app checks", async (t) => {
@@ -64,9 +68,12 @@ test("a new restricted-wasm-v1 app passes every app check", async (t) => {
   :itonami.blueprint/unspsc-segment "43"
   :itonami.blueprint/license "AGPL-3.0-or-later"}]
 `);
-  const r = appTest(app);
-  assert.equal(r.status, 0, r.out);
-  assert.match(r.out, /fail 0/);
+  // From source, and compiled as an app installs it.
+  for (const cli of [CLI, INSTALLED]) {
+    const r = appTest(app, cli);
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.out, /fail 0/);
+  }
 });
 
 test("a new app with a deprecated SPDX id fails init", async (t) => {
