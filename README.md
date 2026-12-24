@@ -160,10 +160,17 @@ here after Legal has given them.
 
 ### Client runtime declarations
 
-`itonami-app init` writes `app/app-descriptor.json` for a new app. Keep it
-under source control. The build checks its profile, entry, state and workers
-against the series app and includes its hash in `release.json`. Older apps
-without a source descriptor continue to build with `operations: []`.
+`itonami-app init` writes `app/app-descriptor.json` when the app has none: for a
+new app, on a re-run and with `--migrate`. It never rewrites one that is there.
+Keep it under source control. The build checks its profile, entry, state and
+workers against the series app and includes its hash in `release.json`.
+`itonami-app build` still accepts an app without the file (`operations: []`);
+`itonami-app test` does not.
+
+An existing app gets the file when it moves to a lib commit that has this rule.
+`scripts/bump-series.ts` runs `init` for each repository it is given, so no
+separate change per app is needed: the descriptor arrives with the next move
+(see "Moving the series to a new lib commit").
 
 Restricted descriptors with operations require `itonami.requestedCapabilities`
 and the app's served origins in `itonami.appOrigins` in `app/package.json`.

@@ -193,7 +193,9 @@ export async function init(repoRoot, { icons = true, repo: repoName = null, libR
     devDependencies: { [PACKAGE]: npmDep, "@tauri-apps/cli": TAURI_CLI },
   };
   await writeFile(join(app, "package.json"), JSON.stringify(pkg, null, 2) + "\n");
-  if (prev === null && !existsSync(join(app, "app-descriptor.json"))) {
+  // Also on a re-run and on --migrate: an existing app has no other way to get
+  // its descriptor under source control. One that is there is never rewritten.
+  if (!existsSync(join(app, "app-descriptor.json"))) {
     await writeFile(join(app, "app-descriptor.json"), JSON.stringify(seriesDescriptor(identity, runtime), null, 2) + "\n", { flag: "wx" });
   }
 

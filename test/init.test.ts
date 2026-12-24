@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { cspFor } from "../scripts/build.ts";
+import { cspFor, seriesDescriptor } from "../scripts/build.ts";
 import { ICON_FILES, LEGACY_TEMPLATE_FILES, SHELL_FILES, init, libSpec, parseInitArgs, pinnedRev, repoNameFromRemote } from "../scripts/init.ts";
 
 const LIB = fileURLToPath(new URL("../", import.meta.url));
@@ -118,6 +118,24 @@ test("a re-run keeps the pin, the version and the profile", async (t) => {
   assert.equal(pinnedRev(pkg), REV);
   const conf = JSON.parse(await readFile(join(repo, "app/src-tauri/tauri.conf.json"), "utf8"));
   assert.equal(conf.version, "0.2.0");
+});
+
+test("an existing app gets its descriptor, and one that is there is never rewritten", async (t) => {
+  const repo = await repoWith(t, BLUEPRINT_COFOG);
+  const file = join(repo, "app/app-descriptor.json");
+  await mkdir(join(repo, "app"), { recursive: true });
+  for (const [runtime, adapter, migrate] of [["trusted-page-v1", "localstorage", false], ["restricted-wasm-v1", "memory", true]]) {
+    await rm(file, { force: true });
+    await writeFile(join(repo, "app/package.json"), JSON.stringify({ version: "0.2.0", itonami: { runtime } }));
+    const { identity } = await init(repo, { icons: false, repo: "cloud-itonami-cofog-03.2", libRev: REV, migrate });
+    const written = await readFile(file, "utf8");
+    assert.deepEqual(JSON.parse(written), seriesDescriptor(identity, runtime));
+    assert.equal(JSON.parse(written)["local-state"].adapter, adapter);
+    const own = written.replace("\n", "\n\n");
+    await writeFile(file, own);
+    await init(repo, { icons: false, repo: "cloud-itonami-cofog-03.2", libRev: REV, migrate });
+    assert.equal(await readFile(file, "utf8"), own, "the bytes in the repository stay");
+  }
 });
 
 test("init stamps a scheme-missing and a suffixed blueprint from --repo", async (t) => {

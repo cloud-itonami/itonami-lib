@@ -6,6 +6,11 @@ change lands).
 
 ## Unreleased
 
+- `itonami-app init` writes `app/app-descriptor.json` for an existing app too (a re-run or
+  `--migrate`), when the app has none. `itonami-app test` now fails for an app without the file, so
+  every app that moves to this lib commit has it under source control (AWAI-4160).
+- `itonami-app test` works again in an installed app: two of its checks looked for files below `dist/` that
+  the package does not have there, so it failed in every app since the package ships compiled files.
 - `@itonami/series-app/osdk-host`: the on-device Foundry v2 host and its encrypted pins on
   yataverse.com, shared by the OSDK apps (kaikei, kokyaku, kaisha, mottai, kumade,
   cloud-itonami-app). `InProcessFoundryHost` takes any compiled `@osdk/maker` ontology

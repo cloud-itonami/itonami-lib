@@ -7,7 +7,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { attributionFor as linesFor } from "../../scripts/attribution.ts";
 import { deriveIdentity, readBlueprint } from "../../scripts/identity.ts";
-import { TAB_ABOUT, TAB_OVERVIEW, panelTree } from "../../src/view.js";
+import { TAB_ABOUT, TAB_OVERVIEW, panelTree } from "@itonami/series-app/view";
 import { APP, REPO } from "./_app.ts";
 
 const texts = (tree) => {

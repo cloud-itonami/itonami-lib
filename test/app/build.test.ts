@@ -4,7 +4,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { build, cspFor, validateClientRuntime } from "../../scripts/build.ts";
+import { pathToFileURL } from "node:url";
+import { LIB, build, cspFor, validateClientRuntime } from "../../scripts/build.ts";
 import { APP } from "./_app.ts";
 
 const hex = /^[0-9a-f]{64}$/;
@@ -20,15 +21,13 @@ test("build pins identity, sources and output files", async () => {
     assert.ok(hex.test(digest), `${name} digest is pinned`);
   }
   const { itonami } = JSON.parse(await readFile(join(APP, "package.json"), "utf8"));
-  if (release.sources["app/app-descriptor.json"]) {
-    assert.deepEqual(data.descriptor, JSON.parse(await readFile(join(APP, "app-descriptor.json"), "utf8")));
-  } else {
-    assert.deepEqual(data.descriptor.operations, []);
-  }
+  // `itonami-app init` writes it, for a new app and for one that moves onto this lib.
+  assert.ok(hex.test(release.sources["app/app-descriptor.json"]), "app/app-descriptor.json is missing: re-run itonami-app init and commit it");
+  assert.deepEqual(data.descriptor, JSON.parse(await readFile(join(APP, "app-descriptor.json"), "utf8")));
   assert.equal(release.profile, data.descriptor.profile);
   // Each profile ships its own vendored runtime; check against that one.
   const runtime = data.descriptor.profile === "restricted-wasm-v1" ? "restricted-wasm-v1/" : "";
-  const { clientRuntimeProblems } = await import(`../../vendor/${runtime}kotoba-client-runtime.js`);
+  const { clientRuntimeProblems } = await import(pathToFileURL(join(LIB, "vendor", runtime, "kotoba-client-runtime.js")).href);
   assert.deepEqual(
     clientRuntimeProblems(data.descriptor, itonami.requestedCapabilities ?? [], "tauri://localhost"),
     [],
