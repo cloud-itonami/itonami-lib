@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { LIB, cspFor, profileOf } from "../../scripts/build.ts";
 import { deriveIdentity, readBlueprint } from "../../scripts/identity.ts";
 import { LEGACY_TEMPLATE_FILES, SHELL_FILES, pinnedRev } from "../../scripts/init.ts";
+import { checkPins } from "../../scripts/pins.ts";
 import { APP, REPO } from "./_app.ts";
 
 const meta = JSON.parse(await readFile(join(APP, "package.json"), "utf8"));
@@ -31,24 +32,10 @@ test("the shell files are this lib's, byte for byte", async () => {
   }
 });
 
-test("the lib is pinned by one commit SHA in package.json, Cargo.toml and the workflow", async (t) => {
+test("the lib is pinned by one commit SHA in package.json, Cargo.toml, both lock files and both workflows", async (t) => {
   const dep = meta.devDependencies?.["@itonami/series-app"] ?? "";
   if (dep.startsWith("file:")) return t.skip("a lib fixture with a local path dependency");
-  assert.match(rev ?? "", /^[0-9a-f]{40}$/, `package.json pins github:cloud-itonami/itonami-lib#<40-hex>, not ${JSON.stringify(dep)}`);
-  const cargo = await readFile(join(APP, "src-tauri/Cargo.toml"), "utf8");
-  for (const crate of ["itonami-series-build", "itonami-series-host"]) {
-    assert.ok(cargo.includes(`${crate} = { git = "https://github.com/cloud-itonami/itonami-lib", rev = "${rev}" }`), `${crate} is pinned by rev ${rev}`);
-  }
-  assert.ok(!/\b(branch|tag)\s*=/.test(cargo), "no branch or tag pin");
-  const lock = await readFile(join(APP, "pnpm-lock.yaml"), "utf8");
-  const seriesEntry = /^ {6}'@itonami\/series-app':\r?\n {8}specifier: .+\r?\n {8}version: (\S+)$/m.exec(lock);
-  assert.equal(seriesEntry?.[1], `https://codeload.github.com/cloud-itonami/itonami-lib/tar.gz/${rev}`, "pnpm-lock.yaml resolves the series package to the same commit");
-  const cargoLock = await readFile(join(APP, "src-tauri/Cargo.lock"), "utf8");
-  assert.ok(cargoLock.includes(`git+https://github.com/cloud-itonami/itonami-lib?rev=${rev}#${rev}`), "Cargo.lock resolves the same commit");
-  const workflow = await readFile(join(REPO, ".github/workflows/app.yml"), "utf8");
-  assert.ok(workflow.includes(`uses: cloud-itonami/itonami-lib/.github/workflows/app.yml@${rev}`), "app.yml calls the reusable workflow at the same commit");
-  const host = await readFile(join(REPO, ".github/workflows/app-host.yml"), "utf8");
-  assert.ok(host.includes(`uses: cloud-itonami/itonami-lib/.github/workflows/app-host.yml@${rev}`), "app-host.yml compiles the host at the same commit");
+  assert.equal(checkPins(REPO), rev);
 });
 
 test("no copied template file is left", () => {

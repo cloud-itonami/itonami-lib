@@ -6,6 +6,10 @@ change lands).
 
 ## Unreleased
 
+- `itonami-app pins` (and `scripts/pins.ts`, which needs no install) compares the seven places that pin
+  this lib: package.json, both crates in Cargo.toml, both lock files, both workflows. A branch, a tag, a
+  short or upper-case commit, a missing pin or one place on another commit is refused. `itonami-app test`
+  runs it before the build, and the reusable workflows run it before `pnpm install` (AWAI-4201).
 - `itonami-app init` writes `app/app-descriptor.json` for an existing app too (a re-run or
   `--migrate`), when the app has none. `itonami-app test` now fails for an app without the file, so
   every app that moves to this lib commit has it under source control (AWAI-4160).
