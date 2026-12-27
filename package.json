@@ -55,6 +55,10 @@
     "./user-graph/sdk": {
       "types": "./dist/.generated/user-graph-sdk/index.d.ts",
       "default": "./dist/.generated/user-graph-sdk/index.js"
+    },
+    "./digital-twin-views": {
+      "types": "./dist/src/digital-twin-views/index.d.ts",
+      "default": "./dist/src/digital-twin-views/index.js"
     }
   },
   "files": [

@@ -82,6 +82,35 @@ const { packId } = await createSnapshotPinner(host, keyBytes, { broker }).pin();
   `packOperations()` gives the descriptor entries. `restore(packId, anchor)` checks digest, CID,
   AEAD, store binding and the rollback anchor.
 
+## Digital Twin Views (`@itonami/series-app/digital-twin-views`)
+
+Zero-external-runtime-dependency visualization primitives packaging five Foundry/OSDK patterns
+for any Itonami app (`app-itonami-yataverse`, `cloud-itonami/itonami`, Manimani Bots, Orca inline
+visuals, Tauri WebView, and SSR): `ObjectExplorer` + `ObjectView`, `VertexGraph` (What-if toggles
+and edge strengths), `SpatialMap` (schematic SVG with explicit disclaimer, region coverage grid,
+and optional `realGeoPoints` contract for Deck.gl consumers), `QuiverMetrics` (bars, reference
+lines, timeline, stacked progress), and `WorkshopSql` (zero-PII gate checklist + SQL notebook cells).
+All HTML/SVG strings are strictly XSS-escaped, hrefs are allowlisted (`https://`, `/`, `#`), and
+styles are scoped under `.itn-dt-*` supporting `auto`, `sumi-washi` (`AWAI-4700`), and `orca` tokens
+without redefining `:root`.
+
+```ts
+import {
+  fromOsdkRows,
+  mountDigitalTwin,
+  renderDigitalTwinStandaloneDocument,
+  type DigitalTwinShellSpec,
+} from "@itonami/series-app/digital-twin-views";
+
+const spec: DigitalTwinShellSpec = {
+  title: "Domain Twin",
+  themePreset: "sumi-washi",
+  tabs: [{ id: "objects", label: "Explorer", kind: "object-explorer", model: fromOsdkRows(rows) }],
+};
+const html = renderDigitalTwinStandaloneDocument(spec); // self-contained Orca / static export
+const handle = mountDigitalTwin(container, spec); // interactive DOM hydration (React/vanilla)
+```
+
 ## The CLI
 
 Run in the repository's `app/` directory (`pnpm run …` maps to these):

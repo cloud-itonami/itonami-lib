@@ -26,6 +26,7 @@
     "src/series-client.ts",
     "src/osdk-host/*.ts",
     "src/uiux-eval/*.ts",
-    "src/work-control/*.ts"
+    "src/work-control/*.ts",
+    "src/digital-twin-views/*.ts"
   ]
 }
