@@ -92,7 +92,11 @@ and optional `realGeoPoints` contract for Deck.gl consumers), `QuiverMetrics` (b
 lines, timeline, stacked progress), and `WorkshopSql` (zero-PII gate checklist + SQL notebook cells).
 All HTML/SVG strings are strictly XSS-escaped, hrefs are allowlisted (`https://`, `/`, `#`), and
 styles are scoped under `.itn-dt-*` supporting `auto`, `sumi-washi` (`AWAI-4700`), and `orca` tokens
-without redefining `:root`.
+without redefining `:root`. It also exports Palantir-compatible Earth Map / Object View / Vertex
+Scenario contracts and self-hosted Yataverse basemap helpers (`YATAVERSE_PINNED_NATURAL_EARTH_MANIFEST`,
+`validateYataverseBasemapManifest`, `resolveYataverseLayerUrl`, `haversineDistanceMeters`,
+`isPointInBoundingBox`, `filterGeoPoints`, `filterGeoArcs`, `fromOsdkGeoObjects`,
+`buildObjectViewFromOsdkRecord`, and `evaluateVertexScenarioImpact`) with zero external map APIs.
 
 ```ts
 import {

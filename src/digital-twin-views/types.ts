@@ -172,6 +172,112 @@ export interface VertexGraphModel {
 /** Coverage/verification status rendered in the region status grid. */
 export type SpatialRegionStatus = "covered" | "partial" | "pending" | "unknown";
 
+/** Supported basemap vector layer classifications for self-hosted Yataverse manifests. */
+export type YataverseBasemapLayerKind =
+  | "countries"
+  | "roads"
+  | "places"
+  | "admin1"
+  | "coastline"
+  | "custom";
+
+/** Immutable, content-addressed basemap layer pin hosted on Yataverse (/ipfs/<cid>). */
+export interface YataverseBasemapLayerPin {
+  readonly id: string;
+  readonly label: string;
+  /** CIDv1 raw block identifier (e.g. bafkrei...). */
+  readonly cid: string;
+  /** Same-origin Yataverse IPFS path; MUST start with "/ipfs/". */
+  readonly yataversePath: string;
+  readonly encoding: "gzip" | "identity";
+  readonly gzipBytes?: number;
+  readonly upstream: string;
+  /** Lowercase 64-character hex SHA-256 digest of the unencoded upstream payload. */
+  readonly upstreamSha256: string;
+  readonly upstreamBytes: number;
+  readonly license: string;
+  /** Cartographic scale label (e.g. "1:50m", "1:10m"). */
+  readonly scale: string;
+  readonly layerKind: YataverseBasemapLayerKind;
+  readonly minZoom?: number;
+  readonly maxZoom?: number;
+  readonly defaultVisible?: boolean;
+  readonly updatePolicy: "on-demand-pinned";
+}
+
+/** Manifest pinning self-hosted Yataverse basemap layers with zero external tile hosts. */
+export interface YataverseBasemapManifestContract {
+  readonly schema: "yataverse.geo.basemap-manifest/v1";
+  readonly observedAt: string;
+  readonly sameOriginDefault: true;
+  readonly externalTileHostsAllowed: readonly [];
+  readonly layers: readonly YataverseBasemapLayerPin[];
+}
+
+/** Palantir-compatible distance units for spatial radius filters. */
+export type GeoDistanceUnit = "METERS" | "KILOMETERS" | "MILES" | "NAUTICAL_MILES";
+
+/** Geographic bounding box in WGS84 degrees (supports antimeridian crossing when west > east). */
+export interface GeoViewportBBox {
+  readonly west: number;
+  readonly south: number;
+  readonly east: number;
+  readonly north: number;
+}
+
+/**
+ * Verified GeoJSON-like feature shape contract carrying an explicit sourceRef.
+ * Never fabricated by this package.
+ */
+export interface RealGeoShapeContract {
+  readonly id: string;
+  readonly label: string;
+  readonly geometryType: "Point" | "LineString" | "Polygon" | "MultiPolygon";
+  readonly coordinates: unknown;
+  readonly sourceRef: string;
+  readonly domainId?: string;
+  readonly properties?: Readonly<Record<string, string | number | boolean | null>>;
+}
+
+/** Endpoint coordinate for a great-circle / geodesic flow arc. */
+export interface GeoArcEndpoint {
+  readonly longitude: number;
+  readonly latitude: number;
+  readonly label?: string;
+}
+
+/** Geodesic flow arc connecting two spatial entities or Object View anchors. */
+export interface GeoArcContract {
+  readonly id: string;
+  readonly fromId: string;
+  readonly toId: string;
+  readonly from: GeoArcEndpoint;
+  readonly to: GeoArcEndpoint;
+  readonly label?: string;
+  readonly relationKind?: string;
+  readonly tone?: TwinBadgeTone;
+  readonly distanceKm?: number;
+  readonly weight?: number;
+  readonly sourceRef?: string;
+  readonly scenarioAffected?: boolean;
+}
+
+/** Discriminated union matching Palantir OSDK spatial filter predicates. */
+export type GeoSpatialFilterContract =
+  | {
+      readonly type: "withinBoundingBox";
+      readonly bbox: GeoViewportBBox;
+    }
+  | {
+      readonly type: "withinDistanceOf";
+      readonly center: {
+        readonly longitude: number;
+        readonly latitude: number;
+      };
+      readonly distance: number;
+      readonly unit: GeoDistanceUnit;
+    };
+
 /** Schematic zone node in SVG space (no fabricated geographic lat/lng). */
 export interface SpatialZoneNode {
   readonly id: string;
@@ -233,6 +339,89 @@ export interface SpatialMapModel {
   readonly regions?: readonly SpatialRegionItem[];
   readonly realGeoPoints?: readonly RealGeoPointContract[];
   readonly initialSelectedId?: string;
+  readonly defaultProjection?: "map-2d" | "globe-3d" | "schematic";
+  readonly basemapManifest?: YataverseBasemapManifestContract;
+  readonly geoShapes?: readonly RealGeoShapeContract[];
+  readonly geoArcs?: readonly GeoArcContract[];
+  readonly viewportBBox?: GeoViewportBBox;
+  readonly spatialFilter?: GeoSpatialFilterContract;
+}
+
+// ---------------------------------------------------------------------------
+// Palantir Object View & Vertex Scenario Contracts
+// ---------------------------------------------------------------------------
+
+/** Directed link reference surfaced in a Palantir-compatible Object View. */
+export interface ObjectViewLinkRef {
+  readonly targetId: string;
+  readonly targetType: string;
+  readonly targetDomain?: string;
+  readonly label: string;
+  readonly relationKind: string;
+  readonly direction: "outbound" | "inbound";
+  readonly url?: string;
+  readonly geoAnchor?: {
+    readonly longitude: number;
+    readonly latitude: number;
+  };
+}
+
+/** Action descriptor surfaced inside an Object View action bar. */
+export interface ObjectViewActionRef {
+  readonly apiName: string;
+  readonly label: string;
+  readonly confirmationTier: "one-click" | "double-confirm" | "host-confirm";
+  readonly reversible: boolean;
+}
+
+/** Palantir Object View contract bridging Map selection and Object Explorer detail panes. */
+export interface ObjectViewContract {
+  readonly rid: string;
+  readonly objectType: string;
+  readonly primaryKey: string;
+  readonly domainId?: string;
+  readonly title: string;
+  readonly subtitle?: string;
+  readonly summary?: string;
+  readonly statusBadge?: {
+    readonly label: string;
+    readonly tone?: TwinBadgeTone;
+  };
+  readonly geoAnchor?: RealGeoPointContract;
+  readonly properties: readonly ObjectViewField[];
+  readonly outboundLinks: readonly ObjectViewLinkRef[];
+  readonly inboundLinks: readonly ObjectViewLinkRef[];
+  readonly deepLinks?: {
+    readonly mapUrl?: string;
+    readonly wikiUrl?: string;
+    readonly observatoryUrl?: string;
+    readonly workbenchUrl?: string;
+  };
+  readonly actions?: readonly ObjectViewActionRef[];
+}
+
+/** Deterministic What-if scenario impact delta across Vertex graph elements and linked geo arcs. */
+export interface VertexScenarioImpactDelta {
+  readonly scenarioId: string;
+  readonly activeToggleIds: readonly string[];
+  readonly impactedNodeIds: readonly string[];
+  readonly impactedEdgeIds: readonly string[];
+  readonly impactedArcIds: readonly string[];
+  readonly metrics: Readonly<Record<string, number>>;
+  readonly summary: string;
+  readonly rules: readonly VertexExplanationRule[];
+}
+
+/** Palantir Vertex scenario contract combining a Vertex graph with optional linked geodesic arcs. */
+export interface VertexScenarioContract {
+  readonly scenarioId: string;
+  readonly title: string;
+  readonly baselineRef: string;
+  readonly graph: VertexGraphModel;
+  readonly linkedArcs?: readonly GeoArcContract[];
+  readonly evaluateImpact: (
+    activeToggleIds: readonly string[],
+  ) => VertexScenarioImpactDelta;
 }
 
 // ---------------------------------------------------------------------------
