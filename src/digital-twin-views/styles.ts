@@ -675,6 +675,43 @@ export const DIGITAL_TWIN_STYLES = `
   font-size: 12px;
 }
 
+.itn-dt-basemap-strip {
+  border: 1px solid var(--itn-dt-border);
+  background: var(--itn-dt-surface-alt);
+  color: var(--itn-dt-fg);
+  border-radius: var(--itn-dt-radius);
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.itn-dt-basemap-strip[data-valid="false"] {
+  border-color: var(--itn-dt-danger);
+  background: var(--itn-dt-danger-soft);
+}
+
+.itn-dt-basemap-pins {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.itn-dt-basemap-pin {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--itn-dt-border);
+  border-radius: var(--itn-dt-radius);
+  background: var(--itn-dt-card);
+  color: var(--itn-dt-fg);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
 .itn-dt-zone {
   cursor: pointer;
 }

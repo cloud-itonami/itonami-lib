@@ -10,6 +10,10 @@ import {
   serializeSafeJsonForScript,
 } from "./escape.ts";
 import {
+  isValidGeoCoordinate,
+  validateYataverseBasemapManifest,
+} from "./geo-sdk.ts";
+import {
   DIGITAL_TWIN_STANDALONE_HOST_STYLES,
   DIGITAL_TWIN_STYLES,
 } from "./styles.ts";
@@ -691,6 +695,44 @@ function renderSpatialInspectorHtml(
   return `<p class="itn-dt-empty">Select a zone or region to inspect details.</p>`;
 }
 
+function renderBasemapProvenanceHtml(
+  model: SpatialMapModel,
+  validGeoPointsCount: number,
+): string {
+  const manifest = model.basemapManifest;
+  if (!manifest) return "";
+  const validation = validateYataverseBasemapManifest(manifest);
+  const validGeoArcsCount = (model.geoArcs ?? []).filter(
+    (arc) => isValidGeoCoordinate(arc.from) && isValidGeoCoordinate(arc.to),
+  ).length;
+  if (!validation.ok) {
+    return [
+      `<div class="itn-dt-basemap-strip" role="note" data-dt-basemap-provenance="true" data-valid="false">`,
+      `<div class="itn-dt-record-top">`,
+      `<span class="itn-dt-badge" data-tone="danger">basemap validation failed</span>`,
+      `<span class="itn-dt-muted-text">errors: <span class="itn-dt-mono">${validation.errors.length}</span> · realGeoPoints: <span class="itn-dt-mono">${validGeoPointsCount}</span> · geoArcs: <span class="itn-dt-mono">${validGeoArcsCount}</span></span>`,
+      `</div>`,
+      `</div>`,
+    ].join("");
+  }
+  const pinsHtml = manifest.layers
+    .map(
+      (layer) =>
+        `<span class="itn-dt-basemap-pin" title="${escapeAttr(layer.label)}"><span>${escapeHtml(layer.label)}</span> · <span class="itn-dt-mono">${escapeHtml(layer.scale)} · ${escapeHtml(layer.cid)}</span></span>`,
+    )
+    .join("");
+  return [
+    `<div class="itn-dt-basemap-strip" role="note" data-dt-basemap-provenance="true" data-valid="true" data-dt-basemap-layers="${manifest.layers.length}" data-dt-geo-arcs-count="${validGeoArcsCount}">`,
+    `<div class="itn-dt-record-top">`,
+    `<span><strong>Yataverse self-hosted basemap:</strong> <span class="itn-dt-mono">${manifest.layers.length}</span> layer(s)</span>`,
+    `<span class="itn-dt-badge" data-tone="ok">0 external map hosts</span>`,
+    `</div>`,
+    `<div class="itn-dt-basemap-pins">${pinsHtml}</div>`,
+    `<div class="itn-dt-muted-text">realGeoPoints: <span class="itn-dt-mono">${validGeoPointsCount}</span> · geoArcs: <span class="itn-dt-mono">${validGeoArcsCount}</span></div>`,
+    `</div>`,
+  ].join("");
+}
+
 function renderSpatialSectionInner(model: SpatialMapModel): string {
   const viewW = model.viewBoxWidth && model.viewBoxWidth > 0 ? model.viewBoxWidth : 720;
   const viewH = model.viewBoxHeight && model.viewBoxHeight > 0 ? model.viewBoxHeight : 320;
@@ -773,10 +815,12 @@ function renderSpatialSectionInner(model: SpatialMapModel): string {
     validGeoPoints.length > 0
       ? `<p class="itn-dt-muted-text" data-dt-geo-points-count="${validGeoPoints.length}">Verified geo-point contract attached: <span class="itn-dt-mono">${validGeoPoints.length}</span> point(s) available for external Deck.gl consumers.</p>`
       : "";
+  const basemapStrip = renderBasemapProvenanceHtml(model, validGeoPoints.length);
 
   return [
     headerHtml,
     `<div class="itn-dt-schematic-note" role="note" data-dt-schematic-note="true">${escapeHtml(model.schematicNote)}</div>`,
+    basemapStrip,
     `<div class="itn-dt-split">`,
     `<div class="itn-dt-panel">`,
     `<div class="itn-dt-svg-wrap">`,

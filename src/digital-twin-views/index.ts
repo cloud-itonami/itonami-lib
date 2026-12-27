@@ -12,3 +12,4 @@ export {
   type MountedDigitalTwinHandle,
 } from "./mount.ts";
 export * from "./adapters.ts";
+export * from "./geo-sdk.ts";
