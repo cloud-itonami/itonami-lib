@@ -326,6 +326,93 @@ export interface RealGeoPointContract {
   readonly properties?: Readonly<Record<string, string | number | boolean | null>>;
 }
 
+// ---------------------------------------------------------------------------
+// Cosmic-Scale Reference Frames (L0–L4), Bitemporal Window & Lazy LOD
+// ---------------------------------------------------------------------------
+
+/** Hierarchical cosmic digital-twin spatial scale identifiers (L0 Earth → L4 Cosmos). */
+export type CosmicScaleId =
+  | "earth"
+  | "earth-moon"
+  | "solar-system"
+  | "milky-way"
+  | "cosmos";
+
+/** Provenance classification describing how a cosmic frame, track, or computation is sourced. */
+export type CosmicEpistemicStatus =
+  | "observed-catalog"
+  | "analytical-kepler"
+  | "model-derived";
+
+/** Canonical distance unit associated with each cosmic reference frame tier. */
+export type CosmicDistanceUnit = "deg-km" | "km" | "AU" | "kpc" | "Mpc";
+
+/** Hierarchical reference frame contract linking L0 Earth through L4 Cosmos. */
+export interface CosmicReferenceFrameContract {
+  readonly frameId: string;
+  readonly scale: CosmicScaleId;
+  readonly parentFrameId: string | null;
+  readonly label: string;
+  readonly distanceUnit: CosmicDistanceUnit;
+  readonly typicalSpanLabel: string;
+  readonly defaultPlaybackRateSecPerSec: number;
+  readonly epistemicStatus: CosmicEpistemicStatus;
+}
+
+/** Bitemporal window separating physical simulation time (t_phys) from ledger observation time (t_ledger). */
+export interface BitemporalWindowContract {
+  readonly physicalEpochMs: number;
+  readonly physicalWindowStartMs?: number;
+  readonly physicalWindowEndMs?: number;
+  readonly ledgerObservedAt: string;
+  readonly playbackRateSecPerSec?: number;
+  readonly scale: CosmicScaleId;
+}
+
+/** Single timestamped WGS84 sample inside a Palantir geotimeSeriesReference-compatible track. */
+export interface GeotemporalPointSample {
+  readonly timeMs: number;
+  readonly longitude: number;
+  readonly latitude: number;
+  readonly altitudeMeters?: number;
+  readonly properties?: Readonly<Record<string, string | number | boolean | null>>;
+}
+
+/** Timestamped geotemporal trajectory bound to an ontology object RID and reference frame. */
+export interface GeotemporalTrackContract {
+  readonly id: string;
+  readonly objectRid: string;
+  readonly label: string;
+  readonly frameId: string;
+  readonly sourceRef: string;
+  readonly epistemicStatus: CosmicEpistemicStatus;
+  readonly samples: readonly GeotemporalPointSample[];
+}
+
+/** Half-open [validFromMs, validToMs) physical-time validity interval with open-ended null bounds. */
+export interface TemporalValidityInterval {
+  readonly validFromMs: number | null;
+  readonly validToMs: number | null;
+}
+
+/** Strict scale-gated lazy LOD policy disabling inactive-scale compute and basemap preloading. */
+export interface ScaleLodPolicyContract {
+  readonly activeScale: CosmicScaleId;
+  readonly computeInactiveScales: false;
+  readonly preloadInactiveBasemaps: false;
+  readonly timeQuantizationMs: number;
+  readonly maxPointsPerFrame: number;
+}
+
+/** Auditable receipt recording which modules ran and which inactive-scale modules were skipped. */
+export interface ScaleComputeBudgetReceipt {
+  readonly activeScale: CosmicScaleId;
+  readonly computedModules: readonly string[];
+  readonly skippedModules: readonly string[];
+  readonly quantizedEpochMs: number;
+  readonly epistemicStatus: CosmicEpistemicStatus;
+}
+
 /** View model for Pattern 3: schematic Spatial Map with explicit disclaimer and optional geo hook. */
 export interface SpatialMapModel {
   readonly title?: string;
@@ -345,6 +432,11 @@ export interface SpatialMapModel {
   readonly geoArcs?: readonly GeoArcContract[];
   readonly viewportBBox?: GeoViewportBBox;
   readonly spatialFilter?: GeoSpatialFilterContract;
+  readonly cosmicScale?: CosmicScaleId;
+  readonly referenceFrame?: CosmicReferenceFrameContract;
+  readonly temporalWindow?: BitemporalWindowContract;
+  readonly geotemporalTracks?: readonly GeotemporalTrackContract[];
+  readonly lodReceipt?: ScaleComputeBudgetReceipt;
 }
 
 // ---------------------------------------------------------------------------

@@ -712,6 +712,35 @@ export const DIGITAL_TWIN_STYLES = `
   overflow-wrap: anywhere;
 }
 
+.itn-dt-cosmic-strip {
+  border: 1px solid var(--itn-dt-border);
+  border-left: 3px solid var(--itn-dt-primary);
+  background: var(--itn-dt-surface-alt);
+  color: var(--itn-dt-fg);
+  border-radius: var(--itn-dt-radius);
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.itn-dt-cosmic-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.itn-dt-cosmic-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--itn-dt-muted-fg);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
 .itn-dt-zone {
   cursor: pointer;
 }

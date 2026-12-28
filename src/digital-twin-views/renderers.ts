@@ -3,6 +3,10 @@
 // Zero DOM required; zero external network requests; strict XSS escaping.
 
 import {
+  COSMIC_REFERENCE_FRAMES,
+  parseCosmicScale,
+} from "./cosmic-lod.ts";
+import {
   escapeAttr,
   escapeHtml,
   safeDomId,
@@ -733,6 +737,58 @@ function renderBasemapProvenanceHtml(
   ].join("");
 }
 
+function formatUtcEpoch(epochMs: number): string {
+  if (typeof epochMs !== "number" || !Number.isFinite(epochMs)) return "invalid-epoch";
+  const d = new Date(epochMs);
+  return Number.isNaN(d.getTime()) ? "invalid-epoch" : d.toISOString();
+}
+
+function renderCosmicProvenanceHtml(model: SpatialMapModel): string {
+  if (!model.lodReceipt && !model.temporalWindow) return "";
+  const activeScale = parseCosmicScale(
+    model.lodReceipt?.activeScale ?? model.temporalWindow?.scale ?? model.cosmicScale,
+  );
+  const frameLabel = model.referenceFrame?.label ?? COSMIC_REFERENCE_FRAMES[activeScale].label;
+  const badges: string[] = [];
+  const meta: string[] = [];
+
+  if (model.lodReceipt) {
+    const skippedCount = model.lodReceipt.skippedModules.length;
+    badges.push(
+      `<span class="itn-dt-badge" data-tone="ok" data-dt-lod-skipped-count="${skippedCount}">skipped ${skippedCount} modules</span>`,
+      `<span class="itn-dt-badge" data-tone="default">${escapeHtml(model.lodReceipt.epistemicStatus)}</span>`,
+    );
+    meta.push(
+      `<span>computed: <span class="itn-dt-mono">${escapeHtml(model.lodReceipt.computedModules.join(", ") || "none")}</span></span>`,
+      `<span>quantized: <span class="itn-dt-mono">${escapeHtml(formatUtcEpoch(model.lodReceipt.quantizedEpochMs))}</span></span>`,
+    );
+  }
+
+  if (model.temporalWindow) {
+    const tPhys = formatUtcEpoch(model.temporalWindow.physicalEpochMs);
+    meta.push(
+      `<span>t_phys: <span class="itn-dt-mono" data-dt-t-phys="${escapeAttr(tPhys)}">${escapeHtml(tPhys)}</span></span>`,
+      `<span>t_ledger: <span class="itn-dt-mono" data-dt-t-ledger="${escapeAttr(model.temporalWindow.ledgerObservedAt)}">${escapeHtml(model.temporalWindow.ledgerObservedAt)}</span></span>`,
+    );
+  }
+
+  if (model.geotemporalTracks && model.geotemporalTracks.length > 0) {
+    meta.push(
+      `<span>tracks: <span class="itn-dt-mono" data-dt-geotemporal-tracks-count="${model.geotemporalTracks.length}">${model.geotemporalTracks.length}</span></span>`,
+    );
+  }
+
+  return [
+    `<div class="itn-dt-cosmic-strip" role="note" data-dt-cosmic-provenance="true" data-dt-cosmic-scale="${escapeAttr(activeScale)}">`,
+    `<div class="itn-dt-record-top">`,
+    `<span><strong>Cosmic Frame:</strong> ${escapeHtml(frameLabel)} (<span class="itn-dt-mono">${escapeHtml(activeScale)}</span>)</span>`,
+    badges.length > 0 ? `<div class="itn-dt-cosmic-badges">${badges.join("")}</div>` : "",
+    `</div>`,
+    meta.length > 0 ? `<div class="itn-dt-cosmic-meta">${meta.join("")}</div>` : "",
+    `</div>`,
+  ].join("");
+}
+
 function renderSpatialSectionInner(model: SpatialMapModel): string {
   const viewW = model.viewBoxWidth && model.viewBoxWidth > 0 ? model.viewBoxWidth : 720;
   const viewH = model.viewBoxHeight && model.viewBoxHeight > 0 ? model.viewBoxHeight : 320;
@@ -816,11 +872,13 @@ function renderSpatialSectionInner(model: SpatialMapModel): string {
       ? `<p class="itn-dt-muted-text" data-dt-geo-points-count="${validGeoPoints.length}">Verified geo-point contract attached: <span class="itn-dt-mono">${validGeoPoints.length}</span> point(s) available for external Deck.gl consumers.</p>`
       : "";
   const basemapStrip = renderBasemapProvenanceHtml(model, validGeoPoints.length);
+  const cosmicStrip = renderCosmicProvenanceHtml(model);
 
   return [
     headerHtml,
     `<div class="itn-dt-schematic-note" role="note" data-dt-schematic-note="true">${escapeHtml(model.schematicNote)}</div>`,
     basemapStrip,
+    cosmicStrip,
     `<div class="itn-dt-split">`,
     `<div class="itn-dt-panel">`,
     `<div class="itn-dt-svg-wrap">`,

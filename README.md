@@ -97,6 +97,11 @@ Scenario contracts and self-hosted Yataverse basemap helpers (`YATAVERSE_PINNED_
 `validateYataverseBasemapManifest`, `resolveYataverseLayerUrl`, `haversineDistanceMeters`,
 `isPointInBoundingBox`, `filterGeoPoints`, `filterGeoArcs`, `fromOsdkGeoObjects`,
 `buildObjectViewFromOsdkRecord`, and `evaluateVertexScenarioImpact`) with zero external map APIs.
+It also exports Cosmic Reference Frames (L0–L4), bitemporal window (`t_phys` × `t_ledger`),
+geotemporal tracks, and scale-gated lazy LOD helpers (`COSMIC_SCALE_ORDER`,
+`COSMIC_REFERENCE_FRAMES`, `quantizeEpochForScale`, `evaluateWithScaleLod`,
+`isValidAtPhysicalTime`, `filterObjectsByPhysicalTime`, and `interpolateGeotemporalTrack`) so
+inactive cosmic scales perform zero unnecessary computation or basemap preloading.
 
 ```ts
 import {
