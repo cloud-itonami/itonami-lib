@@ -335,6 +335,11 @@ audit history in memory.
 configured ontology and authentication provider. The browser viewer and
 restricted guest run entirely on bundled data.
 
+
+Phase 4 (AWAI-4799) adds Sub-Earth L-1..L-4 reference frames, unified cosmic-to-sub-earth zoom hysteresis,
+strict frustum LOD tile selection, Street View PII gate, object ontology BFS, and compliance what-if to
+@itonami/series-app/digital-twin-views. See src/digital-twin-views/sub-earth.ts.
+
 ## Licence
 
 AGPL-3.0-or-later, the licence of the series apps. See `LICENSE`.
