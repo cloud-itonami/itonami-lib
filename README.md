@@ -106,6 +106,12 @@ Phase 2 adds the same-origin `/ipfs/<cid>` cosmic catalog manifest contract
 (`YataverseCosmicCatalogManifestContract`, `validateCosmicCatalogManifest`), scale-gated selector
 (`selectCatalogsForActiveScale`), and bitemporal layer summarizer (`summarizeTemporalLayerAtTime`)
 keeping observed outcomes and forecast hypotheses strictly separated with zero external catalog hosts.
+Phase 3 adds hysteresis-guarded continuous zoom scale transitions
+(`DEFAULT_CONTINUOUS_SCALE_THRESHOLDS`, `resolveScaleFromZoomSpan`), fail-closed public realtime
+telemetry allowlist and freshness evaluators (`validateRealtimeFeedAllowlist`,
+`evaluateRealtimeFreshness`, `RealtimeOntologyObject`), and the deterministic proposal-only
+cosmic/realtime Vertex What-if evaluator (`evaluateCosmicVertexWhatIf`, always returning
+`proposalOnly: true` and `grantsAuthority: false`).
 
 ```ts
 import {

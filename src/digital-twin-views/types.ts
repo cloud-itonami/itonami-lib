@@ -485,6 +485,143 @@ export interface TemporalLayerSummary {
   readonly activeIds: readonly string[];
 }
 
+// ---------------------------------------------------------------------------
+// Phase 3 — Continuous Zoom Hysteresis, Realtime Telemetry Ontology & Cosmic Vertex What-if
+// ---------------------------------------------------------------------------
+
+/** Log10-km span threshold with symmetric boundary hysteresis for a cosmic scale tier. */
+export interface ContinuousScaleThreshold {
+  readonly scaleId: CosmicScaleId;
+  readonly minSpanLog10Km: number;
+  readonly maxSpanLog10Km: number;
+  readonly hysteresisLog10: number;
+}
+
+/** Zoom transition direction returned by resolveScaleFromZoomSpan. */
+export type ContinuousZoomDirection = "zoom-in" | "zoom-out" | "stay";
+
+/** Deterministic hysteresis-guarded transition decision for continuous zoom spans. */
+export interface ContinuousZoomTransitionResult {
+  readonly currentScaleId: CosmicScaleId;
+  readonly targetScaleId: CosmicScaleId;
+  readonly changed: boolean;
+  readonly direction: ContinuousZoomDirection;
+  readonly reason:
+    | "hysteresis-hold"
+    | "threshold-crossed"
+    | "within-scale"
+    | "invalid-input";
+  readonly spanLog10Km: number | null;
+  readonly normalizedScaleProgress: number;
+}
+
+/** Supported public-domain realtime telemetry feed source classifications. */
+export type RealtimeTelemetrySourceKind =
+  | "usgs-seismic"
+  | "nasa-eonet"
+  | "noaa-swpc"
+  | "celestrak-stations";
+
+/** Freshness band evaluated against observedAtMs, nowMs, and maxStaleSec. */
+export type RealtimeFreshnessBand =
+  | "live"
+  | "aging"
+  | "stale"
+  | "future-clock-skew";
+
+/** Allowlisted HTTPS realtime telemetry feed contract with licensing and zero-PII gates. */
+export interface RealtimeTelemetryFeedContract {
+  readonly sourceId: string;
+  readonly kind: RealtimeTelemetrySourceKind;
+  readonly endpointUrl: string;
+  readonly license: string;
+  readonly commercialOk: boolean;
+  readonly licenseVerified: boolean;
+  readonly piiExcluded: boolean;
+  readonly maxStaleSec: number;
+  readonly targetScales: readonly CosmicScaleId[];
+}
+
+/** Fail-closed validation result returned by validateRealtimeFeedAllowlist. */
+export interface RealtimeFeedAllowlistValidation {
+  readonly valid: boolean;
+  readonly violations: readonly string[];
+}
+
+/** Deterministic freshness evaluation returned by evaluateRealtimeFreshness. */
+export interface RealtimeFreshnessResult {
+  readonly ageSec: number | null;
+  readonly isStale: boolean;
+  readonly freshnessBand: RealtimeFreshnessBand;
+}
+
+/** Normalized realtime ontology object emitted from allowlisted public telemetry feeds. */
+export interface RealtimeOntologyObject {
+  readonly id: string;
+  readonly objectType: string;
+  readonly sourceId: string;
+  readonly kind: RealtimeTelemetrySourceKind;
+  readonly label: string;
+  readonly observedAtMs: number;
+  readonly lat?: number;
+  readonly lon?: number;
+  readonly altitudeKm?: number;
+  readonly magnitude?: number | null;
+  readonly severity: "info" | "watch" | "elevated" | "severe";
+  readonly provenanceKind: "observed-realtime";
+  readonly linkedHubIds: readonly string[];
+  readonly metrics: Readonly<Record<string, number | string | boolean | null>>;
+}
+
+/** Supported cosmic / realtime shock kinds for deterministic Vertex What-if analysis. */
+export type CosmicVertexShockKind =
+  | "seismic-hub-stress"
+  | "geomagnetic-storm-g4"
+  | "corridor-reroute"
+  | "solar-flux-spike";
+
+/** Input node for evaluateCosmicVertexWhatIf. */
+export interface CosmicVertexNodeInput {
+  readonly id: string;
+  readonly label: string;
+  readonly domain: string;
+  readonly scaleId: CosmicScaleId;
+  readonly lat?: number;
+  readonly lon?: number;
+}
+
+/** Input edge connecting two node IDs for 1-hop cascade propagation. */
+export interface CosmicVertexEdgeInput {
+  readonly fromId: string;
+  readonly toId: string;
+  readonly weight?: number;
+}
+
+/** Input scenario payload for evaluateCosmicVertexWhatIf. */
+export interface CosmicVertexScenarioInput {
+  readonly scenarioId: string;
+  readonly shockKind: CosmicVertexShockKind;
+  readonly severity: number;
+  readonly epicenterLat?: number;
+  readonly epicenterLon?: number;
+  readonly radiusKm?: number;
+  readonly nodes: readonly CosmicVertexNodeInput[];
+  readonly edges: readonly CosmicVertexEdgeInput[];
+}
+
+/** Deterministic, proposal-only What-if stress propagation output (never grants authority). */
+export interface CosmicVertexScenarioResult {
+  readonly scenarioId: string;
+  readonly proposalOnly: true;
+  readonly grantsAuthority: false;
+  readonly shockKind: CosmicVertexShockKind;
+  readonly affectedNodeIds: readonly string[];
+  readonly cascadedNodeIds: readonly string[];
+  readonly affectedEdgeCount: number;
+  readonly stressScoreByNodeId: Readonly<Record<string, number>>;
+  readonly summary: string;
+}
+
 /** View model for Pattern 3: schematic Spatial Map with explicit disclaimer and optional geo hook. */
 export interface SpatialMapModel {
   readonly title?: string;
