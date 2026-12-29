@@ -3,15 +3,25 @@
 // helpers for @itonami/series-app/digital-twin-views.
 // Inactive scales perform zero computation and zero basemap preloading.
 
-import { isValidGeoCoordinate } from "./geo-sdk.ts";
+import { haversineDistanceMeters, isValidGeoCoordinate } from "./geo-sdk.ts";
 import type {
+  ContinuousScaleThreshold,
+  ContinuousZoomTransitionResult,
   CosmicCatalogManifestValidationResult,
   CosmicCatalogSelection,
   CosmicEpistemicStatus,
   CosmicReferenceFrameContract,
   CosmicScaleId,
+  CosmicVertexEdgeInput,
+  CosmicVertexNodeInput,
+  CosmicVertexScenarioInput,
+  CosmicVertexScenarioResult,
   GeotemporalPointSample,
   GeotemporalTrackContract,
+  RealtimeFeedAllowlistValidation,
+  RealtimeFreshnessResult,
+  RealtimeTelemetryFeedContract,
+  RealtimeTelemetrySourceKind,
   ScaleComputeBudgetReceipt,
   ScaleLodPolicyContract,
   TemporalLayerSummary,
@@ -671,5 +681,624 @@ export function summarizeTemporalLayerAtTime(
     snapshotCount,
     analyticalCount,
     activeIds,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Phase 3 — Continuous Zoom Hysteresis, Realtime Telemetry Ontology & Cosmic Vertex What-if
+// ---------------------------------------------------------------------------
+
+/** Ordered default log10-km zoom span thresholds with symmetric hysteresis for L0–L4 scales. */
+export const DEFAULT_CONTINUOUS_SCALE_THRESHOLDS: readonly ContinuousScaleThreshold[] =
+  Object.freeze([
+    Object.freeze({
+      scaleId: "earth",
+      minSpanLog10Km: Number.NEGATIVE_INFINITY,
+      maxSpanLog10Km: 4.4,
+      hysteresisLog10: 0.18,
+    }),
+    Object.freeze({
+      scaleId: "earth-moon",
+      minSpanLog10Km: 4.4,
+      maxSpanLog10Km: 6.2,
+      hysteresisLog10: 0.18,
+    }),
+    Object.freeze({
+      scaleId: "solar-system",
+      minSpanLog10Km: 6.2,
+      maxSpanLog10Km: 10.3,
+      hysteresisLog10: 0.18,
+    }),
+    Object.freeze({
+      scaleId: "milky-way",
+      minSpanLog10Km: 10.3,
+      maxSpanLog10Km: 18.5,
+      hysteresisLog10: 0.18,
+    }),
+    Object.freeze({
+      scaleId: "cosmos",
+      minSpanLog10Km: 18.5,
+      maxSpanLog10Km: Number.POSITIVE_INFINITY,
+      hysteresisLog10: 0.18,
+    }),
+  ] as const);
+
+function clamp01(value: number): number {
+  return Math.min(1, Math.max(0, value));
+}
+
+function computeNormalizedScaleProgress(
+  spanLog10Km: number,
+  threshold: ContinuousScaleThreshold,
+): number {
+  const { minSpanLog10Km: min, maxSpanLog10Km: max } = threshold;
+  if (Number.isFinite(min) && Number.isFinite(max)) {
+    return normalizeZero(clamp01((spanLog10Km - min) / (max - min)));
+  }
+  if (!Number.isFinite(min) && Number.isFinite(max)) {
+    const effectiveMin = Math.min(0, max - 4.4);
+    return normalizeZero(clamp01((spanLog10Km - effectiveMin) / (max - effectiveMin)));
+  }
+  if (Number.isFinite(min) && !Number.isFinite(max)) {
+    const effectiveMax = min + 5.5;
+    return normalizeZero(clamp01((spanLog10Km - min) / (effectiveMax - min)));
+  }
+  return 0.5;
+}
+
+function invalidZoomResult(currentScaleId: CosmicScaleId): ContinuousZoomTransitionResult {
+  return {
+    currentScaleId,
+    targetScaleId: currentScaleId,
+    changed: false,
+    direction: "stay",
+    reason: "invalid-input",
+    spanLog10Km: null,
+    normalizedScaleProgress: 0,
+  };
+}
+
+/**
+ * Pure, deterministic, fail-closed hysteresis resolver mapping a continuous view span (km)
+ * to a target cosmic scale tier without boundary oscillation or flicker.
+ */
+export function resolveScaleFromZoomSpan(
+  currentScaleId: CosmicScaleId,
+  viewSpanKm: number,
+  thresholds: readonly ContinuousScaleThreshold[] = DEFAULT_CONTINUOUS_SCALE_THRESHOLDS,
+): ContinuousZoomTransitionResult {
+  if (typeof currentScaleId !== "string" || !VALID_COSMIC_SCALES.has(currentScaleId)) {
+    return invalidZoomResult(currentScaleId);
+  }
+  if (typeof viewSpanKm !== "number" || !Number.isFinite(viewSpanKm) || viewSpanKm <= 0) {
+    return invalidZoomResult(currentScaleId);
+  }
+  if (!Array.isArray(thresholds) || thresholds.length === 0) {
+    return invalidZoomResult(currentScaleId);
+  }
+
+  const seenScales = new Set<string>();
+  const validated: ContinuousScaleThreshold[] = [];
+  for (const raw of thresholds) {
+    if (!isRecord(raw)) return invalidZoomResult(currentScaleId);
+    if (
+      typeof raw.scaleId !== "string" ||
+      !VALID_COSMIC_SCALES.has(raw.scaleId) ||
+      seenScales.has(raw.scaleId)
+    ) {
+      return invalidZoomResult(currentScaleId);
+    }
+    if (
+      typeof raw.minSpanLog10Km !== "number" ||
+      Number.isNaN(raw.minSpanLog10Km) ||
+      typeof raw.maxSpanLog10Km !== "number" ||
+      Number.isNaN(raw.maxSpanLog10Km) ||
+      raw.minSpanLog10Km >= raw.maxSpanLog10Km
+    ) {
+      return invalidZoomResult(currentScaleId);
+    }
+    if (
+      typeof raw.hysteresisLog10 !== "number" ||
+      !Number.isFinite(raw.hysteresisLog10) ||
+      raw.hysteresisLog10 < 0
+    ) {
+      return invalidZoomResult(currentScaleId);
+    }
+    seenScales.add(raw.scaleId);
+    validated.push({
+      scaleId: raw.scaleId as CosmicScaleId,
+      minSpanLog10Km: raw.minSpanLog10Km,
+      maxSpanLog10Km: raw.maxSpanLog10Km,
+      hysteresisLog10: raw.hysteresisLog10,
+    });
+  }
+
+  const ordered = validated.sort(
+    (a, b) =>
+      COSMIC_SCALE_ORDER.indexOf(a.scaleId) - COSMIC_SCALE_ORDER.indexOf(b.scaleId),
+  );
+  for (let i = 1; i < ordered.length; i += 1) {
+    if (
+      ordered[i].minSpanLog10Km < ordered[i - 1].minSpanLog10Km ||
+      ordered[i].maxSpanLog10Km < ordered[i - 1].maxSpanLog10Km
+    ) {
+      return invalidZoomResult(currentScaleId);
+    }
+  }
+
+  const currentIndex = ordered.findIndex((t) => t.scaleId === currentScaleId);
+  if (currentIndex < 0) {
+    return invalidZoomResult(currentScaleId);
+  }
+
+  const spanLog10Km = normalizeZero(Math.log10(viewSpanKm));
+  const current = ordered[currentIndex];
+  const hysteresis = current.hysteresisLog10;
+
+  if (spanLog10Km >= current.minSpanLog10Km && spanLog10Km <= current.maxSpanLog10Km) {
+    return {
+      currentScaleId,
+      targetScaleId: currentScaleId,
+      changed: false,
+      direction: "stay",
+      reason: "within-scale",
+      spanLog10Km,
+      normalizedScaleProgress: computeNormalizedScaleProgress(spanLog10Km, current),
+    };
+  }
+
+  if (spanLog10Km > current.maxSpanLog10Km) {
+    if (currentIndex === ordered.length - 1) {
+      return {
+        currentScaleId,
+        targetScaleId: currentScaleId,
+        changed: false,
+        direction: "stay",
+        reason: "within-scale",
+        spanLog10Km,
+        normalizedScaleProgress: computeNormalizedScaleProgress(spanLog10Km, current),
+      };
+    }
+    if (spanLog10Km <= current.maxSpanLog10Km + hysteresis) {
+      return {
+        currentScaleId,
+        targetScaleId: currentScaleId,
+        changed: false,
+        direction: "stay",
+        reason: "hysteresis-hold",
+        spanLog10Km,
+        normalizedScaleProgress: computeNormalizedScaleProgress(spanLog10Km, current),
+      };
+    }
+    let targetIdx = currentIndex + 1;
+    while (targetIdx < ordered.length - 1 && spanLog10Km > ordered[targetIdx].maxSpanLog10Km) {
+      targetIdx += 1;
+    }
+    const target = ordered[targetIdx];
+    return {
+      currentScaleId,
+      targetScaleId: target.scaleId,
+      changed: true,
+      direction: "zoom-out",
+      reason: "threshold-crossed",
+      spanLog10Km,
+      normalizedScaleProgress: computeNormalizedScaleProgress(spanLog10Km, target),
+    };
+  }
+
+  if (currentIndex === 0) {
+    return {
+      currentScaleId,
+      targetScaleId: currentScaleId,
+      changed: false,
+      direction: "stay",
+      reason: "within-scale",
+      spanLog10Km,
+      normalizedScaleProgress: computeNormalizedScaleProgress(spanLog10Km, current),
+    };
+  }
+  if (spanLog10Km >= current.minSpanLog10Km - hysteresis) {
+    return {
+      currentScaleId,
+      targetScaleId: currentScaleId,
+      changed: false,
+      direction: "stay",
+      reason: "hysteresis-hold",
+      spanLog10Km,
+      normalizedScaleProgress: computeNormalizedScaleProgress(spanLog10Km, current),
+    };
+  }
+  let targetIdx = currentIndex - 1;
+  while (targetIdx > 0 && spanLog10Km < ordered[targetIdx].minSpanLog10Km) {
+    targetIdx -= 1;
+  }
+  const target = ordered[targetIdx];
+  return {
+    currentScaleId,
+    targetScaleId: target.scaleId,
+    changed: true,
+    direction: "zoom-in",
+    reason: "threshold-crossed",
+    spanLog10Km,
+    normalizedScaleProgress: computeNormalizedScaleProgress(spanLog10Km, target),
+  };
+}
+
+const VALID_REALTIME_SOURCE_KINDS: ReadonlySet<string> = new Set<RealtimeTelemetrySourceKind>([
+  "usgs-seismic",
+  "nasa-eonet",
+  "noaa-swpc",
+  "celestrak-stations",
+]);
+
+const FORBIDDEN_REALTIME_HOST_SUFFIXES: readonly string[] = Object.freeze([
+  ".local",
+  ".internal",
+  ".localdomain",
+  ".lan",
+  ".corp",
+  ".home.arpa",
+  ".ts.net",
+]);
+
+function classifyForbiddenRealtimeHost(hostname: string): string | null {
+  const canonical = hostname.toLowerCase().replace(/\.+$/, "");
+  if (canonical.length === 0) {
+    return "endpointUrl host must be non-empty";
+  }
+  if (canonical.startsWith("[") || canonical.includes(":")) {
+    return "endpointUrl host must not be an IPv6 literal";
+  }
+  if (/^\d+(\.\d+){1,3}$/.test(canonical) || /^\d+$/.test(canonical)) {
+    return "endpointUrl host must not be an IPv4 or numeric IP literal";
+  }
+  if (canonical === "localhost" || canonical.endsWith(".localhost")) {
+    return "endpointUrl host must not target loopback";
+  }
+  if (FORBIDDEN_REALTIME_HOST_SUFFIXES.some((suffix) => canonical.endsWith(suffix))) {
+    return "endpointUrl host must not use an internal or local suffix";
+  }
+  if (!canonical.includes(".")) {
+    return "endpointUrl host must be a fully qualified public domain";
+  }
+  return null;
+}
+
+/**
+ * Fail-closed validator for allowlisted HTTPS realtime telemetry feed contracts.
+ * Enforces unique sourceIds, strict HTTPS with no credentials, allowlisted public domain
+ * hosts (rejecting IP literals, loopback, and local/internal suffixes unconditionally),
+ * verified commercial licensing, zero-PII exclusion, bounded staleness, and valid target scales.
+ */
+export function validateRealtimeFeedAllowlist(
+  feeds: readonly RealtimeTelemetryFeedContract[] | unknown,
+  allowedHosts: readonly string[] | unknown,
+): RealtimeFeedAllowlistValidation {
+  const violations: string[] = [];
+
+  if (!Array.isArray(feeds) || feeds.length === 0) {
+    violations.push("feeds must be a non-empty array");
+  }
+
+  const normalizedAllowedHosts = new Set<string>();
+  if (!Array.isArray(allowedHosts) || allowedHosts.length === 0) {
+    violations.push("allowedHosts must be a non-empty array");
+  } else {
+    for (const host of allowedHosts) {
+      if (typeof host === "string") {
+        const normalized = host.trim().toLowerCase();
+        if (normalized.length > 0) {
+          normalizedAllowedHosts.add(normalized);
+        }
+      }
+    }
+    if (normalizedAllowedHosts.size === 0) {
+      violations.push("allowedHosts must contain at least one non-empty hostname");
+    }
+  }
+
+  if (Array.isArray(feeds)) {
+    const seenSourceIds = new Set<string>();
+    feeds.forEach((rawFeed, index) => {
+      const prefix = `feeds[${index}]`;
+      if (!isRecord(rawFeed)) {
+        violations.push(`${prefix} must be a non-null object`);
+        return;
+      }
+
+      if (!isNonEmptyString(rawFeed.sourceId)) {
+        violations.push(`${prefix}.sourceId must be a non-empty string`);
+      } else if (seenSourceIds.has(rawFeed.sourceId)) {
+        violations.push(`${prefix}.sourceId duplicates "${rawFeed.sourceId}"`);
+      } else {
+        seenSourceIds.add(rawFeed.sourceId);
+      }
+
+      if (typeof rawFeed.kind !== "string" || !VALID_REALTIME_SOURCE_KINDS.has(rawFeed.kind)) {
+        violations.push(`${prefix}.kind must be a supported realtime telemetry source kind`);
+      }
+
+      if (!isNonEmptyString(rawFeed.endpointUrl) || CONTROL_CHAR_PATTERN.test(rawFeed.endpointUrl)) {
+        violations.push(`${prefix}.endpointUrl must be a valid HTTPS URL string`);
+      } else {
+        let parsed: URL | null = null;
+        try {
+          parsed = new URL(rawFeed.endpointUrl);
+        } catch {
+          violations.push(`${prefix}.endpointUrl must parse as a valid URL`);
+        }
+        if (parsed !== null) {
+          if (parsed.protocol !== "https:") {
+            violations.push(`${prefix}.endpointUrl must use https: protocol`);
+          }
+          if (parsed.username !== "" || parsed.password !== "") {
+            violations.push(`${prefix}.endpointUrl must not contain embedded credentials`);
+          }
+          const hostname = parsed.hostname.toLowerCase();
+          const forbiddenReason = classifyForbiddenRealtimeHost(hostname);
+          if (forbiddenReason !== null) {
+            violations.push(`${prefix}.${forbiddenReason}`);
+          } else if (hostname.endsWith(".")) {
+            violations.push(`${prefix}.endpointUrl host must not have a trailing dot`);
+          } else if (!normalizedAllowedHosts.has(hostname)) {
+            violations.push(`${prefix}.endpointUrl host "${hostname}" is not in allowedHosts`);
+          }
+        }
+      }
+
+      if (rawFeed.commercialOk !== true) {
+        violations.push(`${prefix}.commercialOk must be true`);
+      }
+      if (rawFeed.licenseVerified !== true) {
+        violations.push(`${prefix}.licenseVerified must be true`);
+      }
+      if (rawFeed.piiExcluded !== true) {
+        violations.push(`${prefix}.piiExcluded must be true`);
+      }
+      if (!isNonEmptyString(rawFeed.license)) {
+        violations.push(`${prefix}.license must be a non-empty string`);
+      }
+
+      if (
+        typeof rawFeed.maxStaleSec !== "number" ||
+        !Number.isInteger(rawFeed.maxStaleSec) ||
+        rawFeed.maxStaleSec < 30 ||
+        rawFeed.maxStaleSec > 3_600
+      ) {
+        violations.push(`${prefix}.maxStaleSec must be an integer in [30, 3600]`);
+      }
+
+      if (!Array.isArray(rawFeed.targetScales) || rawFeed.targetScales.length === 0) {
+        violations.push(`${prefix}.targetScales must be a non-empty array of valid cosmic scales`);
+      } else {
+        for (const scale of rawFeed.targetScales) {
+          if (typeof scale !== "string" || !VALID_COSMIC_SCALES.has(scale)) {
+            violations.push(`${prefix}.targetScales must contain only valid cosmic scales (L0-L4)`);
+            break;
+          }
+        }
+      }
+    });
+  }
+
+  return { valid: violations.length === 0, violations };
+}
+
+/**
+ * Deterministically classify telemetry freshness against nowMs and maxStaleSec.
+ * Fails closed to stale on non-finite timestamps, non-positive maxStaleSec, or future clock skew (>60s).
+ */
+export function evaluateRealtimeFreshness(
+  observedAtMs: number,
+  nowMs: number,
+  maxStaleSec = 1_800,
+): RealtimeFreshnessResult {
+  if (
+    typeof observedAtMs !== "number" ||
+    !Number.isFinite(observedAtMs) ||
+    typeof nowMs !== "number" ||
+    !Number.isFinite(nowMs) ||
+    typeof maxStaleSec !== "number" ||
+    !Number.isFinite(maxStaleSec) ||
+    maxStaleSec <= 0
+  ) {
+    return { ageSec: null, isStale: true, freshnessBand: "stale" };
+  }
+
+  const ageSec = normalizeZero((nowMs - observedAtMs) / 1_000);
+  if (observedAtMs > nowMs + 60_000) {
+    return { ageSec, isStale: true, freshnessBand: "future-clock-skew" };
+  }
+
+  const liveCutoffSec = Math.min(300, maxStaleSec);
+  if (ageSec <= liveCutoffSec) {
+    return { ageSec, isStale: false, freshnessBand: "live" };
+  }
+  if (ageSec <= maxStaleSec) {
+    return { ageSec, isStale: false, freshnessBand: "aging" };
+  }
+  return { ageSec, isStale: true, freshnessBand: "stale" };
+}
+
+const SPACE_WEATHER_EARTH_DOMAINS: readonly string[] = Object.freeze([
+  "aviation",
+  "telemetry",
+  "gnss",
+  "gps",
+  "satellite",
+  "satcom",
+  "comms",
+  "communications",
+  "power-grid",
+  "grid",
+  "radio",
+  "space-weather",
+  "orbital",
+  "aerospace",
+]);
+
+function roundStress(value: number): number {
+  return normalizeZero(Math.round(clamp01(value) * 10_000) / 10_000);
+}
+
+function compareIds(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function isSpaceWeatherExposedEarthDomain(domain: unknown): boolean {
+  if (typeof domain !== "string") return false;
+  const normalized = domain.trim().toLowerCase();
+  if (normalized.length === 0) return false;
+  return SPACE_WEATHER_EARTH_DOMAINS.some((keyword) => normalized.includes(keyword));
+}
+
+/**
+ * Pure deterministic evaluator for cosmic / realtime Vertex What-if shock scenarios
+ * with 1-hop corridor cascade propagation. Always proposal-only and never grants authority.
+ */
+export function evaluateCosmicVertexWhatIf(
+  input: CosmicVertexScenarioInput,
+): CosmicVertexScenarioResult {
+  const scenarioId =
+    isRecord(input) && isNonEmptyString(input.scenarioId)
+      ? input.scenarioId.trim()
+      : "unknown-scenario";
+  const shockKind = input.shockKind;
+  const clampedSeverity =
+    typeof input?.severity === "number" && Number.isFinite(input.severity)
+      ? clamp01(input.severity)
+      : 0;
+  const radiusKm =
+    typeof input?.radiusKm === "number" && Number.isFinite(input.radiusKm) && input.radiusKm > 0
+      ? input.radiusKm
+      : 1_500;
+
+  const nodeMap = new Map<string, CosmicVertexNodeInput>();
+  if (Array.isArray(input?.nodes)) {
+    for (const rawNode of input.nodes) {
+      if (isRecord(rawNode) && isNonEmptyString(rawNode.id)) {
+        nodeMap.set(rawNode.id, rawNode as unknown as CosmicVertexNodeInput);
+      }
+    }
+  }
+
+  const directStressByNodeId = new Map<string, number>();
+  if (clampedSeverity > 0) {
+    if (shockKind === "seismic-hub-stress" || shockKind === "corridor-reroute") {
+      const hasValidEpicenter =
+        typeof input.epicenterLat === "number" &&
+        typeof input.epicenterLon === "number" &&
+        isValidGeoCoordinate({ latitude: input.epicenterLat, longitude: input.epicenterLon });
+
+      if (hasValidEpicenter) {
+        const epicenter = {
+          latitude: input.epicenterLat as number,
+          longitude: input.epicenterLon as number,
+        };
+        for (const node of nodeMap.values()) {
+          if (node.scaleId !== "earth") continue;
+          if (typeof node.lat !== "number" || typeof node.lon !== "number") continue;
+          const nodeCoord = { latitude: node.lat, longitude: node.lon };
+          if (!isValidGeoCoordinate(nodeCoord)) continue;
+          const distKm = haversineDistanceMeters(epicenter, nodeCoord) / 1_000;
+          if (Number.isFinite(distKm) && distKm < radiusKm) {
+            const stress = roundStress(clampedSeverity * (1 - distKm / radiusKm));
+            if (stress > 0) {
+              directStressByNodeId.set(node.id, stress);
+            }
+          }
+        }
+      }
+    } else if (shockKind === "geomagnetic-storm-g4" || shockKind === "solar-flux-spike") {
+      for (const node of nodeMap.values()) {
+        let multiplier = 0;
+        if (node.scaleId === "earth-moon") {
+          multiplier = shockKind === "geomagnetic-storm-g4" ? 1.0 : 0.9;
+        } else if (node.scaleId === "solar-system") {
+          multiplier = shockKind === "solar-flux-spike" ? 1.0 : 0.85;
+        } else if (node.scaleId === "earth") {
+          const highLat =
+            typeof node.lat === "number" &&
+            Number.isFinite(node.lat) &&
+            Math.abs(node.lat) <= 90 &&
+            Math.abs(node.lat) >= 45;
+          const domainMatch = isSpaceWeatherExposedEarthDomain(node.domain);
+          if (highLat && domainMatch) {
+            multiplier = 0.9;
+          } else if (highLat) {
+            multiplier = 0.75;
+          } else if (domainMatch) {
+            multiplier = 0.7;
+          }
+        }
+        if (multiplier > 0) {
+          const stress = roundStress(clampedSeverity * multiplier);
+          if (stress > 0) {
+            directStressByNodeId.set(node.id, stress);
+          }
+        }
+      }
+    }
+  }
+
+  const stressMap = new Map<string, number>(directStressByNodeId);
+  const cascadedSet = new Set<string>();
+  let affectedEdgeCount = 0;
+
+  if (Array.isArray(input?.edges)) {
+    for (const rawEdge of input.edges) {
+      if (!isRecord(rawEdge)) continue;
+      const edge = rawEdge as unknown as CosmicVertexEdgeInput;
+      if (!nodeMap.has(edge.fromId) || !nodeMap.has(edge.toId) || edge.fromId === edge.toId) {
+        continue;
+      }
+      const fromDirect = directStressByNodeId.get(edge.fromId) ?? 0;
+      const toDirect = directStressByNodeId.get(edge.toId) ?? 0;
+      if (fromDirect === 0 && toDirect === 0) continue;
+
+      affectedEdgeCount += 1;
+      const edgeWeight =
+        typeof edge.weight === "number" && Number.isFinite(edge.weight)
+          ? clamp01(edge.weight)
+          : 0.8;
+
+      if (fromDirect > 0) {
+        const cascaded = roundStress(fromDirect * edgeWeight * 0.55);
+        if (cascaded > 0) {
+          stressMap.set(edge.toId, Math.max(stressMap.get(edge.toId) ?? 0, cascaded));
+          if (!directStressByNodeId.has(edge.toId)) {
+            cascadedSet.add(edge.toId);
+          }
+        }
+      }
+      if (toDirect > 0) {
+        const cascaded = roundStress(toDirect * edgeWeight * 0.55);
+        if (cascaded > 0) {
+          stressMap.set(edge.fromId, Math.max(stressMap.get(edge.fromId) ?? 0, cascaded));
+          if (!directStressByNodeId.has(edge.fromId)) {
+            cascadedSet.add(edge.fromId);
+          }
+        }
+      }
+    }
+  }
+
+  const affectedNodeIds = [...directStressByNodeId.keys()].sort(compareIds);
+  const cascadedNodeIds = [...cascadedSet].sort(compareIds);
+  const stressScoreByNodeId: Record<string, number> = {};
+  for (const nodeId of [...stressMap.keys()].sort(compareIds)) {
+    stressScoreByNodeId[nodeId] = stressMap.get(nodeId) as number;
+  }
+
+  return {
+    scenarioId,
+    proposalOnly: true,
+    grantsAuthority: false,
+    shockKind,
+    affectedNodeIds,
+    cascadedNodeIds,
+    affectedEdgeCount,
+    stressScoreByNodeId,
+    summary: `Proposal-only what-if (${shockKind}, severity=${clampedSeverity.toFixed(2)}): ${affectedNodeIds.length} directly affected node(s), ${cascadedNodeIds.length} 1-hop cascaded node(s), ${affectedEdgeCount} affected edge(s).`,
   };
 }
