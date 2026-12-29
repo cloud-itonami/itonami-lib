@@ -102,6 +102,10 @@ geotemporal tracks, and scale-gated lazy LOD helpers (`COSMIC_SCALE_ORDER`,
 `COSMIC_REFERENCE_FRAMES`, `quantizeEpochForScale`, `evaluateWithScaleLod`,
 `isValidAtPhysicalTime`, `filterObjectsByPhysicalTime`, and `interpolateGeotemporalTrack`) so
 inactive cosmic scales perform zero unnecessary computation or basemap preloading.
+Phase 2 adds the same-origin `/ipfs/<cid>` cosmic catalog manifest contract
+(`YataverseCosmicCatalogManifestContract`, `validateCosmicCatalogManifest`), scale-gated selector
+(`selectCatalogsForActiveScale`), and bitemporal layer summarizer (`summarizeTemporalLayerAtTime`)
+keeping observed outcomes and forecast hypotheses strictly separated with zero external catalog hosts.
 
 ```ts
 import {

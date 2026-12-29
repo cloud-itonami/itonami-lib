@@ -413,6 +413,78 @@ export interface ScaleComputeBudgetReceipt {
   readonly epistemicStatus: CosmicEpistemicStatus;
 }
 
+/** Immutable, license-verified cosmic catalog pin hosted on same-origin Yataverse (/ipfs/<cid>). */
+export interface YataverseCosmicCatalogPin {
+  readonly id: string;
+  readonly scaleId: CosmicScaleId;
+  readonly cid: string;
+  /** Same-origin Yataverse IPFS URL; MUST strictly equal "/ipfs/<cid>". */
+  readonly url: string;
+  /** Lowercase 64-character hex SHA-256 digest of the compressed payload. */
+  readonly compressedSha256: string;
+  /** Lowercase 64-character hex SHA-256 digest of the raw payload. */
+  readonly rawSha256: string;
+  readonly compressedBytes: number;
+  readonly rawBytes: number;
+  readonly featureCount: number;
+  readonly license: string;
+  readonly commercialOk: boolean;
+  readonly licenseVerified: boolean;
+  readonly sourceProvenance: string;
+}
+
+/** Manifest pinning self-hosted Yataverse cosmic catalog layers with zero external hosts. */
+export interface YataverseCosmicCatalogManifestContract {
+  readonly schemaVersion: "yataverse.cosmic-catalog-manifest.v1";
+  readonly externalCatalogHostsAllowed: readonly [];
+  readonly pins: readonly YataverseCosmicCatalogPin[];
+}
+
+/** Fail-closed validation result returned by validateCosmicCatalogManifest. */
+export interface CosmicCatalogManifestValidationResult {
+  readonly valid: boolean;
+  readonly violations: readonly string[];
+}
+
+/** Scale-gated catalog selection returned by selectCatalogsForActiveScale. */
+export interface CosmicCatalogSelection {
+  readonly activeScaleId: CosmicScaleId;
+  readonly activePins: readonly YataverseCosmicCatalogPin[];
+  readonly skippedCatalogIds: readonly string[];
+  readonly skippedScalesCount: number;
+}
+
+/** Epistemic provenance kind separating observed outcomes from forecast hypotheses. */
+export type TemporalProvenanceKind =
+  | "observed-outcome"
+  | "forecast-hypothesis"
+  | "catalog-snapshot"
+  | "analytical-track";
+
+/** Closed-interval [validFromMs, validToMs] bitemporal layer record with open-ended null bounds. */
+export interface TemporalRecordInterval {
+  readonly id: string;
+  readonly label: string;
+  readonly domain: string;
+  readonly validFromMs: number | null;
+  readonly validToMs: number | null;
+  readonly kind: TemporalProvenanceKind;
+  readonly deltaValue?: number | null;
+}
+
+/** Provenance-separated summary of active temporal layer records at physical epoch tPhysMs. */
+export interface TemporalLayerSummary {
+  readonly tPhysMs: number;
+  readonly totalCount: number;
+  readonly activeCount: number;
+  readonly skippedCount: number;
+  readonly observedCount: number;
+  readonly forecastCount: number;
+  readonly snapshotCount: number;
+  readonly analyticalCount: number;
+  readonly activeIds: readonly string[];
+}
+
 /** View model for Pattern 3: schematic Spatial Map with explicit disclaimer and optional geo hook. */
 export interface SpatialMapModel {
   readonly title?: string;
