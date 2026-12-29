@@ -81,7 +81,7 @@ function createStubAdapter(
 test("static analyzer evaluates templates/osdk-react with zero errors and accurate OSDK metrics", () => {
   const result = analyzeAppDirectory(templateDir);
   assert.equal(result.uiStack, "osdk-react");
-  assert.equal(result.osdkReactVersion, "2.96.0");
+  assert.equal(result.osdkReactVersion, "2.107.0");
   assert.equal(result.hasOsdkProvider, true);
   assert.equal(result.hasOsdkThemeProvider, true);
   assert.equal(result.hasSemanticMain, true);
