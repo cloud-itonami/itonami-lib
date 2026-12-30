@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later OR Apache-2.0
 // Encrypted pins for the on-device Foundry host (decision 2026-12-06: the Foundry v2 API runs on
 // the device; yataverse.com stores only ciphertext). AWAI-4003 holds: no plaintext leaves.
 //

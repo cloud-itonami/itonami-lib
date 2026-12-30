@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later OR Apache-2.0
 // Byte helpers that run unchanged in Node and in a WebView (no Buffer, no node:crypto).
 
 export const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text);

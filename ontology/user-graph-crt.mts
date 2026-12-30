@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later OR Apache-2.0
 // JUN-1815. The evidence is tied to the pre-change revisions. No runtime authority.
 export const currentReality = {
   goal: "本人が選んだ判断を、許可したアプリと端末で同じ根拠からたどれる",

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later OR Apache-2.0
 // The IPLD subset an encrypted pack needs, isomorphic (Node and WebView): canonical DAG-CBOR for
 // unsigned integers, text, bytes, arrays, text-keyed maps and CID links (tag 42); CIDv1 with
 // sha2-256; and CARv1 with one root. test/osdk-host.test.ts checks every output byte for byte

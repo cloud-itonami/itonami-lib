@@ -73,7 +73,8 @@
     "vendor/",
     "android/",
     "templates/",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "LICENSE-APACHE"
   ],
   "engines": {
     "node": ">=22.18"

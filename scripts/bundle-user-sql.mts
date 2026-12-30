@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later OR Apache-2.0
 // The same Yataverse evaluator for Node and WebViews. No HTTP server or remote query.
 import { createRequire } from "node:module";
 import { build } from "esbuild";
