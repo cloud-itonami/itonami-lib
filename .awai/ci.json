@@ -23,6 +23,14 @@
           "run": "node scripts/check-public.ts"
         },
         {
+          "id": "static-ratchets",
+          "run": "pnpm run ratchets:check && pnpm run ratchets:test"
+        },
+        {
+          "id": "perf-contract",
+          "run": "pnpm run perf:contract && pnpm run perf:contract:test"
+        },
+        {
           "id": "pilot-app-test",
           "run": "cd /awai-store/pilot/app-itonami-cloud-itonami-isco-2423/app && node /w/bin/itonami-app.ts test"
         }
