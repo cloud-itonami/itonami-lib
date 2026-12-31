@@ -340,6 +340,11 @@ Phase 4 (AWAI-4799) adds Sub-Earth L-1..L-4 reference frames, unified cosmic-to-
 strict frustum LOD tile selection, Street View PII gate, object ontology BFS, and compliance what-if to
 @itonami/series-app/digital-twin-views. See src/digital-twin-views/sub-earth.ts.
 
+Phase 5 (AWAI-5043) adds 14-band seamless continuous scale curves (L4..L-4 with 6 bridge bands), 
+dynamic urban/mobility ontology SDK with fail-closed privacy validators and compound what-if analysis to
+@itonami/series-app/digital-twin-views. See src/digital-twin-views/seamless-mobility.ts.
+
+
 ## Licence
 
 AGPL-3.0-or-later, the licence of the series apps. See `LICENSE`.
