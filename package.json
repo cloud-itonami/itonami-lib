@@ -88,6 +88,11 @@
     "build": "pnpm generate:sdk && tsc -p tsconfig.package.json && tsc && node scripts/bundle-user-sql.mts",
     "prepare": "pnpm run build",
     "check-public": "node scripts/check-public.ts",
+    "ratchets:check": "node scripts/static-ratchets.mts --check",
+    "ratchets:update": "node scripts/static-ratchets.mts --update-baseline",
+    "ratchets:test": "node --test scripts/static-ratchets.test.mts",
+    "perf:contract": "node scripts/perf-contract-itonami-lib.mts --check",
+    "perf:contract:test": "node --test scripts/perf-contract-itonami-lib.test.mts",
     "test": "pnpm run build && node --test --test-concurrency=1 test/*.test.ts test/action-audit.test.mts && node scripts/check-public.ts"
   },
   "dependencies": {

@@ -1,0 +1,75 @@
+{
+  "schemaVersion": "awai.ratchet-baseline.v1",
+  "repo": "cloud-itonami/itonami-lib",
+  "generatedAt": "2026-12-31T13:14:34.866Z",
+  "lineLimit": 800,
+  "approvedRuntimeDeps": [
+    "cargo:crates/itonami-series-build/Cargo.toml:tauri-build",
+    "cargo:crates/itonami-series-host/Cargo.toml:serde_json",
+    "cargo:crates/itonami-series-host/Cargo.toml:tauri",
+    "cargo:crates/itonami-series-host/Cargo.toml:tauri-runtime-wry",
+    "npm:@osdk/api",
+    "npm:@osdk/client",
+    "npm:@tauri-apps/cli",
+    "npm:templates/osdk-react:@osdk/api",
+    "npm:templates/osdk-react:@osdk/client",
+    "npm:templates/osdk-react:@osdk/foundry.admin",
+    "npm:templates/osdk-react:@osdk/foundry.core",
+    "npm:templates/osdk-react:@osdk/react",
+    "npm:templates/osdk-react:@osdk/react-components",
+    "npm:templates/osdk-react:classnames",
+    "npm:templates/osdk-react:react",
+    "npm:templates/osdk-react:react-dom"
+  ],
+  "ratchets": {
+    "ratchet-zero-sh-mjs": {
+      "policy": "zero-sh-mjs",
+      "mode": "strict-zero",
+      "maxCount": 0
+    },
+    "ratchet-no-broad-find-grep-du": {
+      "policy": "AWAI-4545",
+      "mode": "strict-zero",
+      "maxCount": 0
+    },
+    "ratchet-adr-0093-secrets-pii": {
+      "policy": "ADR-0093",
+      "mode": "strict-zero",
+      "maxCount": 0
+    },
+    "ratchet-sync-io-and-polling": {
+      "policy": "JUN-1876",
+      "mode": "freeze",
+      "maxCount": 4
+    },
+    "ratchet-max-file-lines": {
+      "policy": "DevEx",
+      "mode": "freeze",
+      "maxCount": 12,
+      "pinnedFiles": {
+        "ontology/work-control.mts": 1548,
+        "src/digital-twin-views/cosmic-lod.ts": 1305,
+        "src/digital-twin-views/geo-sdk.ts": 1039,
+        "src/digital-twin-views/renderers.ts": 1870,
+        "src/digital-twin-views/styles.ts": 1081,
+        "src/digital-twin-views/types.ts": 912,
+        "src/osdk-host/in-process-foundry.ts": 1735,
+        "src/uiux-eval/runtime-evaluator.ts": 954,
+        "src/work-control/delivery-control.ts": 1394,
+        "src/work-control/host.ts": 2324,
+        "src/work-control/runner.ts": 1059,
+        "src/work-control/toc-dbr.ts": 813
+      }
+    },
+    "ratchet-unapproved-runtime-dep": {
+      "policy": "KOTOBA-262",
+      "mode": "strict-zero",
+      "maxCount": 0
+    },
+    "ratchet-unmeasured-not-zero": {
+      "policy": "AWAI-4687",
+      "mode": "strict-zero",
+      "maxCount": 0
+    }
+  }
+}
