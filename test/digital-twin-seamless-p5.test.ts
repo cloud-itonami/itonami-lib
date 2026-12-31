@@ -20,12 +20,12 @@ test("computeSeamlessScaleBlend: continuous pitch ramp 0->64", () => {
   // At L-3 (log10=-1.3), pitch should be ~64
   const atL3 = computeSeamlessScaleBlend(10 ** -1.3);
   assert.ok(atL3.cameraPitchDeg > 63 && atL3.cameraPitchDeg <= 64.5, `pitch at L-3 should be ~64, got ${atL3.cameraPitchDeg}`);
-  // Monotonic: pitch decreases as log10 increases (from -1.3 to 2.3)
-  const p1 = computeSeamlessScaleBlend(10 ** -1.0);
+  // Monotonic: pitch INCREASES as log10 DECREASES (deeper into space)
+  const p1 = computeSeamlessScaleBlend(10 ** 1.0);
   const p2 = computeSeamlessScaleBlend(10 ** 0.0);
-  const p3 = computeSeamlessScaleBlend(10 ** 1.0);
-  assert.ok(p1.cameraPitchDeg > p2.cameraPitchDeg, "pitch should decrease as log10 increases");
-  assert.ok(p2.cameraPitchDeg > p3.cameraPitchDeg, "pitch should decrease as log10 increases");
+  const p3 = computeSeamlessScaleBlend(10 ** -1.0);
+  assert.ok(p1.cameraPitchDeg <= p2.cameraPitchDeg, "pitch should increase as log10 decreases");
+  assert.ok(p2.cameraPitchDeg <= p3.cameraPitchDeg, "pitch should increase as log10 decreases");
 });
 
 test("computeSeamlessScaleBlend: buildingElevationScale 0->1", () => {

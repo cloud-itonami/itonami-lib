@@ -41,7 +41,7 @@ export const SEAMLESS_SCALE_BANDS: readonly SeamlessBandSpec[] = Object.freeze([
 // L-0.5 (2.3) -> 0, L-1 (1.3) -> 22, L-1.5 (0.5) -> 40, L-2 (-0.2) -> 52,
 // L-2.5 (-0.8) -> 60, L-3 (-1.3) -> 64.
 const PITCH_ANCHORS: readonly (readonly [number, number])[] = Object.freeze([
-  [2.3, 0], [1.3, 22], [0.5, 40], [-0.2, 52], [-0.8, 60], [-1.3, 64],
+  [-1.3, 64], [-0.8, 60], [-0.2, 52], [0.5, 40], [1.3, 22], [2.3, 0],
 ]);
 
 export interface SeamlessBlendState {
