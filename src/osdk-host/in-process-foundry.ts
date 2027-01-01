@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later OR Apache-2.0
 import { aesGcmOpen, aesGcmSeal, equalBytes, fromHex, fromUtf8, hex, randomBytes, sha256Hex, utf8 } from "./bytes.ts";
 
 // Model-generic in-process Foundry v2 host (AWAI-4003 addendum v0.2), extracted from

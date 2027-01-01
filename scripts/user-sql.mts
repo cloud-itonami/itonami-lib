@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later OR Apache-2.0
 import { buildOntologySnapshot } from "@kotoba-lang/yataverse/src/ontology.mts";
 import {
   executeSql,

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later OR Apache-2.0
 // Host-only root. Pass scoped clients, never this object or the user's key, to application code.
 import { graphContract as g } from "../../ontology/user-graph-crt.mts";
 import { USER_GRAPH_IR } from "../../.generated/user-graph-sdk/ontology-ir.ts";

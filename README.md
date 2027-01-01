@@ -362,3 +362,9 @@ See `src/digital-twin-views/global-building-twin.ts`.
 ## Licence
 
 AGPL-3.0-or-later, the licence of the series apps. See `LICENSE`.
+
+The encrypted records of a person (`./user-graph`, `./user-graph/sdk`) and the files they need are
+also under Apache-2.0: take whichever of the two you want. Each of these files says so in its first
+line. What is built from them is under both too: `dist/src/user-graph/engine.js` and the client in
+`dist/.generated/user-graph-sdk`. See `LICENSE-APACHE`.
+Everything else is only under AGPL-3.0-or-later.
