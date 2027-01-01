@@ -344,6 +344,12 @@ Phase 5 (AWAI-5043) adds 14-band seamless continuous scale curves (L4..L-4 with 
 dynamic urban/mobility ontology SDK with fail-closed privacy validators and compound what-if analysis to
 @itonami/series-app/digital-twin-views. See src/digital-twin-views/seamless-mobility.ts.
 
+Phase 6 (AWAI-5106) adds public-photo BIM element validation, 9-domain building lifecycle contracts,
+official 13-digit NTA corporate-number check-digit and natural-person PII validators, 3-tier E2EE
+contract visibility boundaries, single-building lazy BIM LOD planning, and proposal-only compound
+building what-if analysis to `@itonami/series-app/digital-twin-views`. See
+`src/digital-twin-views/building-bim-lifecycle.ts`.
+
 
 ## Licence
 
