@@ -350,6 +350,14 @@ contract visibility boundaries, single-building lazy BIM LOD planning, and propo
 building what-if analysis to `@itonami/series-app/digital-twin-views`. See
 `src/digital-twin-views/building-bim-lifecycle.ts`.
 
+Phase 7 adds the global spatial router and multi-jurisdiction building BIM SDK across 6 flagship
+world cities (Tokyo, New York City, London, Paris, Singapore, Sydney) plus a 195-country fallback,
+ISO 17442 GLEIF LEI MOD-97-10 and national corporate registry check-digit validators (JP NTA,
+US SEC CIK, UK Companies House, FR INSEE SIREN Luhn, SG ACRA UEN, AU ABN MOD-89), a 7-jurisdiction
+statutory crosswalk (`ISO-19650 / IFC-4.3 / Brick / UNSPSC-v26`), strict zero-waste lazy LOD route
+planning, and proposal-only global building what-if analysis to `@itonami/series-app/digital-twin-views`.
+See `src/digital-twin-views/global-building-twin.ts`.
+
 
 ## Licence
 
